@@ -45,6 +45,8 @@ function rollupNocturno() {
   var hoy = today_();
   guardarRollup_('diario', hoy, statsDelPeriodo_(hoy, hoy));
 
+  if (apiGetConfig().avisos_correo === 'true') enviarAvisos_();
+
   var d = new Date();
   if (d.getDay() === 0) { // domingo: cierra la semana (lunes a domingo)
     guardarRollup_('semanal', daysAgo_(6) + '..' + hoy, statsDelPeriodo_(daysAgo_(6), hoy));
@@ -68,6 +70,38 @@ function guardarRollup_(tipo, periodo, datos) {
     periodo: periodo,
     datos_json: JSON.stringify(datos),
     creado: today_()
+  });
+}
+
+/**
+ * Correo de avisos: vencimientos dentro de su ventana de aviso (o ya
+ * vencidos, o cerca por kilometraje), con el contexto de su ficha — por
+ * ejemplo, el regalo del año pasado cuando se acerca un cumpleaños.
+ */
+function enviarAvisos_() {
+  var pendientes = apiProximos(60).filter(function (v) {
+    var ventana = Number(v.aviso_dias) || 7;
+    return (v.dias !== null && v.dias <= ventana) || (v.km && v.km.faltan <= 500);
+  });
+  if (!pendientes.length) return;
+
+  var lineas = pendientes.map(function (v) {
+    var cuando = v.dias === null ? ''
+      : v.dias < 0 ? 'VENCIDO hace ' + (-v.dias) + ' día(s)'
+      : v.dias === 0 ? 'HOY'
+      : 'en ' + v.dias + ' día(s) (' + v.proxima_fecha + ')';
+    var linea = '• ' + (v.fichaIcono ? v.fichaIcono + ' ' : '') + v.fichaNombre +
+      ' — ' + v.titulo + (cuando ? ': ' + cuando : '');
+    if (v.km) linea += ' · km: ' + v.km.actual + '/' + v.km.objetivo + ' (faltan ' + v.km.faltan + ')';
+    if (v.ultimoRegalo) linea += '\n    🎁 Regalo anterior: ' + v.ultimoRegalo.titulo + ' (' + v.ultimoRegalo.fecha + ')';
+    return linea;
+  });
+
+  MailApp.sendEmail({
+    to: Session.getEffectiveUser().getEmail(),
+    subject: '🔔 Life OS: ' + pendientes.length + ' vencimiento(s) requieren tu atención',
+    body: 'Hola,\n\nEsto es lo que viene:\n\n' + lineas.join('\n\n') +
+      '\n\n— Tu Life OS'
   });
 }
 

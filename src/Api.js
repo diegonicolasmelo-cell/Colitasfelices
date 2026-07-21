@@ -151,7 +151,8 @@ function apiDashboard() {
     habitos: habitosHoy,
     finanzasMes: { ingresos: ingresos, gastos: gastos, balance: ingresos - gastos },
     ultimoAnimo: diario.length ? { fecha: diario[0].fecha, animo: Number(diario[0].animo) } : null,
-    metasActivas: dbList('metas').filter(function (m) { return m.estado !== 'lograda'; }).length
+    metasActivas: dbList('metas').filter(function (m) { return m.estado !== 'lograda'; }).length,
+    proximos: apiProximos(14).slice(0, 5)
   };
 }
 
@@ -229,4 +230,147 @@ function apiRevision() {
 /** URL de la hoja de cálculo de datos, para abrirla desde Ajustes. */
 function apiDbUrl() {
   return getDb_().getUrl();
+}
+
+/* ===================== Banco de datos vital ===================== */
+
+/** Parseo tolerante de un campo datos_json. */
+function datosJson_(obj) {
+  try {
+    return JSON.parse(obj.datos_json || '{}') || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+/** Días entre hoy y una fecha ISO (negativo si ya pasó). */
+function diasHasta_(fechaIso) {
+  if (!fechaIso) return null;
+  var hoy = new Date(today_() + 'T12:00:00');
+  var f = new Date(fechaIso + 'T12:00:00');
+  return Math.round((f - hoy) / 86400000);
+}
+
+/**
+ * Vencimientos activos dentro de una ventana de días, enriquecidos con el
+ * contexto relacional de su ficha: último registro y último regalo (para
+ * responder "¿qué le regalé el año pasado?" al acercarse un cumpleaños).
+ */
+function apiProximos(diasVentana) {
+  diasVentana = diasVentana || 90;
+  var fichas = {};
+  dbList('fichas').forEach(function (f) { fichas[f.id] = f; });
+  var registros = dbList('registros').sort(function (a, b) {
+    return a.fecha < b.fecha ? 1 : -1;
+  });
+
+  return dbList('vencimientos')
+    .filter(function (v) { return String(v.activo) !== 'false'; })
+    .map(function (v) {
+      var ficha = fichas[v.ficha_id];
+      var dias = diasHasta_(v.proxima_fecha);
+      var km = null;
+      if (v.por_km && ficha) {
+        var actual = Number(datosJson_(ficha).km_actual) || 0;
+        km = { objetivo: Number(v.por_km), actual: actual, faltan: Number(v.por_km) - actual };
+      }
+      var regs = registros.filter(function (r) { return r.ficha_id === v.ficha_id; });
+      var regalo = null;
+      for (var i = 0; i < regs.length; i++) {
+        if (regs[i].tipo === 'regalo') { regalo = regs[i]; break; }
+      }
+      return {
+        id: v.id,
+        ficha_id: v.ficha_id,
+        titulo: v.titulo,
+        proxima_fecha: v.proxima_fecha,
+        recurrencia: v.recurrencia,
+        intervalo: v.intervalo,
+        aviso_dias: v.aviso_dias,
+        por_km: v.por_km,
+        notas: v.notas,
+        dias: dias,
+        km: km,
+        fichaNombre: ficha ? ficha.nombre : '',
+        fichaIcono: ficha ? ficha.icono : '',
+        ultimoRegistro: regs.length ? { tipo: regs[0].tipo, titulo: regs[0].titulo, fecha: regs[0].fecha } : null,
+        ultimoRegalo: regalo ? { titulo: regalo.titulo, detalle: regalo.detalle, fecha: regalo.fecha } : null
+      };
+    })
+    .filter(function (v) {
+      return (v.dias !== null && v.dias <= diasVentana) || (v.km && v.km.faltan <= 1500);
+    })
+    .sort(function (a, b) { return (a.dias === null ? 9999 : a.dias) - (b.dias === null ? 9999 : b.dias); });
+}
+
+/** Ficha completa: datos + historial de registros + vencimientos propios. */
+function apiFichaDetalle(fichaId) {
+  var ficha = dbList('fichas').find(function (f) { return f.id === fichaId; });
+  if (!ficha) throw new Error('Ficha no encontrada');
+  return {
+    ficha: ficha,
+    registros: dbList('registros')
+      .filter(function (r) { return r.ficha_id === fichaId; })
+      .sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }),
+    vencimientos: dbList('vencimientos')
+      .filter(function (v) { return v.ficha_id === fichaId && String(v.activo) !== 'false'; })
+      .map(function (v) { v.dias = diasHasta_(v.proxima_fecha); return v; })
+  };
+}
+
+/**
+ * Marca un vencimiento como atendido: avanza la próxima fecha según su
+ * recurrencia (única → se desactiva; anual → +1 año; meses → +intervalo),
+ * siempre hasta quedar en el futuro.
+ */
+function apiCompletarVencimiento(id) {
+  var v = dbList('vencimientos').find(function (x) { return x.id === id; });
+  if (!v) throw new Error('Vencimiento no encontrado');
+  if (v.recurrencia === 'unica' || !v.recurrencia) {
+    v.activo = 'false';
+  } else {
+    var tz = Session.getScriptTimeZone();
+    var hoy = new Date(today_() + 'T12:00:00');
+    var d = new Date((v.proxima_fecha || today_()) + 'T12:00:00');
+    do {
+      if (v.recurrencia === 'anual') d.setFullYear(d.getFullYear() + 1);
+      else d.setMonth(d.getMonth() + (Number(v.intervalo) || 1));
+    } while (d <= hoy);
+    v.proxima_fecha = Utilities.formatDate(d, tz, 'yyyy-MM-dd');
+  }
+  return dbSave('vencimientos', v);
+}
+
+/** Actualiza el kilometraje actual de una ficha (activo tipo vehículo). */
+function apiActualizarKm(fichaId, km) {
+  var ficha = dbList('fichas').find(function (f) { return f.id === fichaId; });
+  if (!ficha) throw new Error('Ficha no encontrada');
+  var datos = datosJson_(ficha);
+  datos.km_actual = Number(km) || 0;
+  ficha.datos_json = JSON.stringify(datos);
+  return dbSave('fichas', ficha);
+}
+
+/** Carpeta de adjuntos en Drive (se crea la primera vez). */
+function getAdjuntosFolder_() {
+  var props = PropertiesService.getUserProperties();
+  var id = props.getProperty('LIFEOS_ADJ_ID');
+  if (id) {
+    try {
+      return DriveApp.getFolderById(id);
+    } catch (e) { /* carpeta borrada: se recrea */ }
+  }
+  var folder = DriveApp.createFolder('Life OS Adjuntos');
+  props.setProperty('LIFEOS_ADJ_ID', folder.getId());
+  return folder;
+}
+
+/**
+ * Sube un adjunto (recuerdo, receta escaneada, acta) a Drive y devuelve su
+ * URL para ligarla a un registro. El contenido llega en base64.
+ */
+function apiSubirAdjunto(nombre, mimeType, base64) {
+  var blob = Utilities.newBlob(Utilities.base64Decode(base64), mimeType, nombre);
+  var file = getAdjuntosFolder_().createFile(blob);
+  return { id: file.getId(), url: file.getUrl() };
 }

@@ -10,8 +10,16 @@
  *  - DB_Tasks: tareas GTD con contexto y estado de Kanban (inbox/next/done).
  *  - DB_Habits: hábitos con log de check-ins en un campo JSON (log_json),
  *    lo que permite flexibilidad de esquema sin alterar columnas.
- *  - DB_Vault: bóveda de conocimiento (Recursos/Archivo de PARA) con tags.
  *  - DB_Reviews: rollups de la cascada de revisión (diario/semanal/mensual).
+ *
+ * Banco de datos vital (memoria externa organizacional):
+ *  - DB_Fichas: entidades de la vida — personas, activos (auto, casa), temas
+ *    (colegio, trámites). Campos flexibles en datos_json (cumpleaños, km…).
+ *  - DB_Registros: historial ligado a fichas — mantenciones, controles
+ *    médicos, recetas, actas de reunión, regalos, pagos, recuerdos, notas y
+ *    recursos (absorbe al antiguo Vault). Adjuntos de Drive en `link`.
+ *  - DB_Vencimientos: fechas que vuelven — cumpleaños, contribuciones,
+ *    mantenciones por meses o por kilometraje — con recurrencia y aviso.
  */
 
 var DB_PROP_KEY = 'LIFEOS_DB_ID';
@@ -30,9 +38,17 @@ var SCHEMA = {
     sheet: 'DB_Habits',
     cols: ['id', 'nombre', 'icono', 'frecuencia', 'meta_semanal', 'activo', 'log_json', 'creado']
   },
-  vault: {
-    sheet: 'DB_Vault',
-    cols: ['id', 'titulo', 'tipo', 'tags', 'contenido', 'link', 'pilar', 'proyecto_id', 'creado']
+  fichas: {
+    sheet: 'DB_Fichas',
+    cols: ['id', 'nombre', 'tipo', 'area', 'icono', 'datos_json', 'notas', 'creado']
+  },
+  registros: {
+    sheet: 'DB_Registros',
+    cols: ['id', 'ficha_id', 'tipo', 'titulo', 'detalle', 'fecha', 'tags', 'link', 'datos_json', 'creado']
+  },
+  vencimientos: {
+    sheet: 'DB_Vencimientos',
+    cols: ['id', 'ficha_id', 'titulo', 'proxima_fecha', 'recurrencia', 'intervalo', 'aviso_dias', 'por_km', 'activo', 'notas', 'creado']
   },
   metas: {
     sheet: 'DB_Goals',

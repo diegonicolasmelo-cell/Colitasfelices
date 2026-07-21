@@ -29,14 +29,20 @@ despliega el panel completo.
 
 | Hoja | Contenido |
 |---|---|
+| `DB_Fichas` | **núcleo**: entidades de la vida — personas, activos (auto, casa), temas (colegio, trámites) — con campos flexibles en `datos_json` (cumpleaños, kilometraje…) |
+| `DB_Registros` | historial ligado a fichas: mantenciones, controles médicos, recetas, actas de reunión, regalos, pagos, recuerdos con adjuntos, notas y recursos (absorbe al Vault) |
+| `DB_Vencimientos` | fechas que vuelven: cumpleaños, contribuciones, mantenciones — recurrencia única/anual/cada X meses o por kilometraje, con ventana de aviso |
 | `DB_Projects` | id, título, área (PARA), pilar (PPV), estado, deadline |
 | `DB_Tasks` | id, proyecto_id, acción, contexto (GTD), prioridad, estado Kanban, fecha |
 | `DB_Habits` | id, nombre, frecuencia, meta semanal, **log_json** (check-ins como JSON: flexibilidad de esquema sin alterar columnas) |
-| `DB_Vault` | id, título, tipo (recurso/archivo), tags, contenido, link, pilar, proyecto |
 | `DB_Goals` | id, título, pilar, progreso, obstáculo + plan (WOOP) |
 | `DB_Finance` / `DB_Health` / `DB_Journal` | dominios de bienestar (finanzas, salud, diario con ánimo) |
 | `DB_Reviews` | rollups de la cascada de revisión (diario/semanal/mensual) |
-| `Config` | preferencias clave-valor (nombre, moneda, pilares) |
+| `Config` | preferencias clave-valor (nombre, moneda, pilares, avisos por correo) |
+
+Los adjuntos (fotos de recuerdos, recetas escaneadas, actas) se suben desde la
+app a la carpeta **"Life OS Adjuntos"** de tu Drive y quedan enlazados al
+registro correspondiente.
 
 La base se auto-aprovisiona la primera vez que se abre la app. Los rollups se
 calculan con un trigger nocturno (`ScriptApp.newTrigger`, 23:00): cada noche
@@ -50,22 +56,30 @@ Tailwind gestiona los estados visuales críticos — una tarea vencida activa
 
 ## Módulos operativos (ecosistema de tarjetas)
 
-1. **Hoy** — dashboard con captura rápida al Inbox, hábitos del día, tareas
-   urgentes y balance del mes.
-2. **Tareas (GTD)** — Kanban dinámico con drag-and-drop (Inbox / Next / Done),
+1. **Fichas (banco de datos vital)** — el corazón: cada persona, activo o tema
+   tiene su página con historial completo. Abres "Mamá" y ves su cumpleaños,
+   los regalos de años anteriores y recuerdos; abres "Auto" y ves kilometraje,
+   última mantención y cuándo toca la próxima; abres "Colegio" y están todas
+   las actas de reuniones. Búsqueda global en vivo sobre fichas y registros.
+2. **Próximo (agenda de vencimientos)** — todo lo que vence agrupado por
+   urgencia (vencido / esta semana / este mes / más adelante), con contexto
+   relacional automático: al acercarse un cumpleaños te muestra qué regalaste
+   el año pasado; una mantención por km compara el kilometraje actual del
+   vehículo. Botón "Hecho" que avanza la fecha según la recurrencia.
+3. **Hoy** — dashboard con captura rápida al Inbox, próximos vencimientos,
+   hábitos del día, tareas urgentes y balance del mes.
+4. **Tareas (GTD)** — Kanban dinámico con drag-and-drop (Inbox / Next / Done),
    filtros por contexto y proyecto, resaltado de tareas retrasadas.
-3. **Hábitos (Tracking)** — registro de alta velocidad + **grid de calor de
+5. **Hábitos (Tracking)** — registro de alta velocidad + **grid de calor de
    365 días estilo GitHub** por hábito.
-4. **Vault (Conocimiento)** — buscador en vivo sobre título/tags/contenido,
-   tarjetas con enlaces y vinculación a proyectos y pilares.
-5. **Revisión (Cycles)** — auditoría semanal con **gráficos de progreso
+6. **Revisión (Cycles)** — auditoría semanal con **gráficos de progreso
    radial** por pilar PPV + historial de rollups automáticos.
-6. **Proyectos (PARA)** — proyectos con área, pilar, deadline y % de avance
+7. **Proyectos (PARA)** — proyectos con área, pilar, deadline y % de avance
    calculado desde sus tareas.
-7. **Metas (WOOP)** — objetivos con progreso y plan de contingencia.
-8. **Bienestar** — Finanzas, Salud y Diario (dominios personales adicionales).
-9. **Ajustes** — nombre, moneda, pilares configurables, activación de rollups,
-   acceso directo a la base de datos.
+8. **Metas (WOOP)** — objetivos con progreso y plan de contingencia.
+9. **Bienestar** — Finanzas, Salud y Diario (dominios personales adicionales).
+10. **Ajustes** — nombre, moneda, pilares, avisos por correo, rollups y acceso
+    directo a la base de datos.
 
 ## Roadmap
 
@@ -73,6 +87,12 @@ Tailwind gestiona los estados visuales críticos — una tarea vencida activa
 Backend auto-aprovisionado, API CRUD genérica + endpoints especializados
 (captura rápida, toggle de hábitos, mover tarea, revisión), SPA Tailwind con
 los 9 módulos, cascada de rollups instalable desde Ajustes.
+
+### Fase 1.5 — Banco de datos vital (esta entrega) ✅
+- Fichas + Registros + Vencimientos como núcleo de la app.
+- Vista "Próximo" con contexto relacional (regalo del año anterior,
+  kilometraje del vehículo) y avisos diarios por correo opcionales.
+- Adjuntos subidos a Drive desde la app; Vault fusionado en los registros.
 
 ### Fase 2 — Asistente proactivo
 - Correo matinal (agenda del día: tareas urgentes + hábitos pendientes).

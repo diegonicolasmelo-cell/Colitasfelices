@@ -11,13 +11,21 @@ Google.
 Marco metodológico: **PPV** (Pillars, Pipelines & Vaults) + **PARA** +
 **GTD** + **WOOP**. Ver el plan de trabajo y el roadmap en [`PLAN.md`](PLAN.md).
 
+El corazón es el **banco de datos vital**: fichas de personas, activos y temas
+(tu mamá, el auto, la casa, el colegio) con su historial de registros
+(mantenciones, controles médicos, recetas, actas, regalos, recuerdos con foto)
+y sus vencimientos recurrentes (cumpleaños, contribuciones, mantención por
+meses o por kilometraje). Todo relacionado: al acercarse un cumpleaños, la app
+te recuerda qué regalaste el año pasado.
+
 ## Módulos
 
-☀️ **Hoy** (captura rápida al Inbox + resumen) · ✅ **Tareas** (Kanban GTD
-drag-and-drop) · 🔁 **Hábitos** (grid de calor 365 días) · 📦 **Vault**
-(búsqueda en vivo) · 🧭 **Revisión** (radiales por pilar PPV + rollups) ·
-📁 **Proyectos** (PARA) · 🎯 **Metas** (WOOP) · 💰 **Finanzas** · ❤️ **Salud** ·
-📓 **Diario** · ⚙️ **Ajustes**
+📇 **Fichas** (banco de datos con búsqueda en vivo) · 📅 **Próximo** (agenda de
+vencimientos con contexto) · ☀️ **Hoy** (captura rápida + resumen) ·
+✅ **Tareas** (Kanban GTD drag-and-drop) · 🔁 **Hábitos** (grid de calor 365
+días) · 🧭 **Revisión** (radiales por pilar PPV + rollups) · 📁 **Proyectos**
+(PARA) · 🎯 **Metas** (WOOP) · 💰 **Finanzas** · ❤️ **Salud** · 📓 **Diario** ·
+⚙️ **Ajustes**
 
 ## Estructura
 
@@ -94,7 +102,7 @@ La primera vez Google pedirá autorizar el script.
   (entrada en `VIEWS` + función `RENDER.<id>`). El CRUD genérico
   (`apiList`/`apiSave`/`apiDelete`) ya funciona para cualquier módulo del esquema.
 - **Pilares PPV**: edítalos desde Ajustes (lista separada por comas); se usan
-  en Proyectos, Metas, Vault y Revisión.
+  en Proyectos, Metas y Revisión.
 - **Preferencias**: nombre y moneda se configuran desde Ajustes; puedes añadir
   más claves de configuración sin tocar la base de datos.
 - **Estilo**: Tailwind se configura en `src/index.html` (`tailwind.config`) y

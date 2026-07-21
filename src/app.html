@@ -1,7 +1,7 @@
 <script>
 /* ===================== Infraestructura de cliente ===================== */
 
-var state = { boot: null, cache: {}, vaultQuery: '', filtros: { contexto: '', proyecto: '' } };
+var state = { boot: null, cache: {}, fichaQuery: '', filtros: { contexto: '', proyecto: '' } };
 var MOODS = ['😞', '😕', '😐', '🙂', '😄'];
 
 function rpc(fn) {
@@ -109,9 +109,10 @@ function chipPrioridad(p) {
 
 var VIEWS = [
   { id: 'hoy',       nombre: 'Hoy',       ico: '☀️', sec: 'Core', mobile: true },
+  { id: 'proximo',   nombre: 'Próximo',   ico: '📅', sec: 'Core', mobile: true },
+  { id: 'fichas',    nombre: 'Fichas',    ico: '📇', sec: 'Core', mobile: true },
   { id: 'tareas',    nombre: 'Tareas',    ico: '✅', sec: 'Core', mobile: true },
-  { id: 'habitos',   nombre: 'Hábitos',   ico: '🔁', sec: 'Core', mobile: true },
-  { id: 'vault',     nombre: 'Vault',     ico: '📦', sec: 'Core', mobile: true },
+  { id: 'habitos',   nombre: 'Hábitos',   ico: '🔁', sec: 'Core' },
   { id: 'revision',  nombre: 'Revisión',  ico: '🧭', sec: 'Core' },
   { id: 'proyectos', nombre: 'Proyectos', ico: '📁', sec: 'PARA System' },
   { id: 'metas',     nombre: 'Metas',     ico: '🎯', sec: 'PARA System' },
@@ -168,10 +169,15 @@ function setActive(viewId) {
 window.addEventListener('hashchange', route);
 
 function route() {
-  var id = (location.hash || '#hoy').substring(1);
-  if (!VIEWS.some(function (v) { return v.id === id; })) id = 'hoy';
-  setActive(id);
+  var hash = (location.hash || '#hoy').substring(1);
   closeModal();
+  if (hash.indexOf('ficha/') === 0) {
+    setActive('fichas');
+    renderFichaDetalle(hash.substring(6));
+    return;
+  }
+  var id = VIEWS.some(function (v) { return v.id === hash; }) ? hash : 'hoy';
+  setActive(id);
   RENDER[id]();
 }
 
@@ -247,6 +253,18 @@ RENDER.hoy = function () {
       '</div>' +
 
       '<div class="grid lg:grid-cols-2 gap-4 items-start">' +
+
+      '<div class="' + CARD + '"><h3 class="' + H3 + '">📅 Próximo <a href="#proximo" class="float-right normal-case tracking-normal text-primary-600 font-semibold">Ver todo ›</a></h3>' +
+        (d.proximos && d.proximos.length ? d.proximos.map(function (v) {
+          var urgente = (v.dias !== null && v.dias <= 3) || (v.km && v.km.faltan <= 0);
+          return '<a href="#ficha/' + v.ficha_id + '" class="flex items-center gap-2.5 py-2 border-b border-slate-100 last:border-0">' +
+            '<span class="text-lg">' + esc(v.fichaIcono || '📇') + '</span>' +
+            '<div class="flex-1 min-w-0"><div class="font-semibold text-sm truncate">' + esc(v.fichaNombre) + ' · ' + esc(v.titulo) + '</div>' +
+            (v.ultimoRegalo ? '<div class="text-[11.5px] text-amber-600">🎁 el año pasado: ' + esc(v.ultimoRegalo.titulo) + '</div>' : '') +
+            '</div>' +
+            '<span class="' + CHIP + (urgente ? ' !bg-red-100 !text-red-600' : '') + '">' + cuandoTexto(v) + '</span></a>';
+        }).join('') : '<p class="text-sm text-slate-400">Nada vence en las próximas 2 semanas 🎉</p>') +
+      '</div>' +
 
       '<div class="' + CARD + '"><h3 class="' + H3 + '">Hábitos de hoy</h3>' +
         (d.habitos.length ? d.habitos.map(function (h) {
@@ -618,84 +636,366 @@ function submitHabito(e, id) {
   return false;
 }
 
-/* ===================== Vault (Conocimiento · PARA R/A) ===================== */
+/* ===================== Banco de datos vital ===================== */
 
-RENDER.vault = function () {
+var FICHA_TIPOS = { persona: '👤 Persona', activo: '🚗 Activo', tema: '📂 Tema' };
+var REG_TIPOS = {
+  nota: '📝 Nota', recuerdo: '📷 Recuerdo', regalo: '🎁 Regalo',
+  control_medico: '🩺 Control médico', receta: '💊 Receta',
+  mantencion: '🔧 Mantención', reunion: '🗣️ Reunión', pago: '🧾 Pago',
+  recurso: '📚 Recurso'
+};
+function regIcono(tipo) { return (REG_TIPOS[tipo] || '📝 Nota').split(' ')[0]; }
+function regNombre(tipo) { return (REG_TIPOS[tipo] || 'Nota').replace(/^\S+\s/, ''); }
+
+function cuandoTexto(v) {
+  if (v.dias === null || v.dias === undefined) return v.km ? 'por kilometraje' : 'sin fecha';
+  if (v.dias < 0) return 'venció hace ' + (-v.dias) + ' día' + (v.dias === -1 ? '' : 's');
+  if (v.dias === 0) return '¡HOY!';
+  if (v.dias === 1) return 'mañana';
+  return 'en ' + v.dias + ' días · ' + fmtDate(v.proxima_fecha);
+}
+
+function recurrenciaTexto(v) {
+  if (v.recurrencia === 'anual') return 'cada año';
+  if (v.recurrencia === 'meses') return 'cada ' + (v.intervalo || 1) + ' mes' + (Number(v.intervalo) === 1 ? '' : 'es');
+  return 'una vez';
+}
+
+/* ---------- Próximo (agenda de vencimientos) ---------- */
+
+RENDER.proximo = function () {
   loader(true);
-  Promise.all([cachedList('vault'), cachedList('proyectos')]).then(function (res) {
+  rpc('apiProximos', 180).then(function (items) {
     loader(false);
+    state.cache.proximosLista = items;
+    var grupos = [
+      { titulo: '🔴 Vencido', filtro: function (v) { return (v.dias !== null && v.dias < 0) || (v.km && v.km.faltan <= 0); } },
+      { titulo: 'Esta semana', filtro: function (v) { return v.dias !== null && v.dias >= 0 && v.dias <= 7; } },
+      { titulo: 'Este mes', filtro: function (v) { return v.dias !== null && v.dias > 7 && v.dias <= 31; } },
+      { titulo: 'Más adelante', filtro: function (v) { return (v.dias === null && v.km && v.km.faltan > 0) || (v.dias !== null && v.dias > 31); } }
+    ];
+    var usados = {};
     view(
-      viewHeader('Vault', 'Bóveda de conocimiento: recursos y archivo, con búsqueda en vivo') +
-      '<input class="' + INPUT + ' mb-4" placeholder="🔍 Buscar por título, tag o contenido…" ' +
-        'value="' + esc(state.vaultQuery) + '" oninput="state.vaultQuery=this.value;pintarVault()">' +
-      '<div id="vault-list" class="grid sm:grid-cols-2 gap-3.5"></div>' +
-      '<button class="' + FAB + '" onclick="formVault()">+</button>'
+      viewHeader('Próximo', 'Todo lo que vence: contribuciones, mantenciones, cumpleaños, controles…') +
+      grupos.map(function (g) {
+        var del = items.filter(function (v) { return !usados[v.id] && g.filtro(v); });
+        del.forEach(function (v) { usados[v.id] = true; });
+        if (!del.length) return '';
+        return '<div class="' + CARD + '"><h3 class="' + H3 + '">' + g.titulo + '</h3>' +
+          del.map(tarjetaVencimiento).join('') + '</div>';
+      }).join('') +
+      (items.length ? '' : '<div class="' + CARD + '"><p class="text-sm text-slate-400">Nada en el horizonte. Toca + para registrar tu primer vencimiento (contribuciones, cumpleaños, mantención…).</p></div>') +
+      '<button class="' + FAB + '" onclick="formVencimiento()">+</button>'
     );
-    pintarVault();
   });
 };
 
-function pintarVault() {
-  var q = state.vaultQuery.toLowerCase();
-  var items = (state.cache.vault || []).filter(function (v) {
-    return !q || [v.titulo, v.tags, v.contenido, v.pilar].join(' ').toLowerCase().indexOf(q) !== -1;
-  });
-  var nombreProyecto = {};
-  (state.cache.proyectos || []).forEach(function (p) { nombreProyecto[p.id] = p.titulo; });
-  $('#vault-list').innerHTML = items.length ? items.map(function (v) {
-    var tipoCls = v.tipo === 'archivo' ? 'bg-slate-200 text-slate-500' : 'bg-sky-100 text-sky-600';
-    return '<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">' +
-      '<div class="flex items-start gap-2">' +
-        '<div class="flex-1 font-semibold cursor-pointer" onclick="formVault(\'' + v.id + '\')">' + esc(v.titulo) + '</div>' +
-        '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ' + tipoCls + '">' + esc(v.tipo || 'recurso') + '</span>' +
-        trashBtn('vault', v.id) + '</div>' +
-      (v.contenido ? '<p class="text-sm text-slate-500 mt-1.5 line-clamp-3">' + esc(v.contenido) + '</p>' : '') +
-      '<div class="flex flex-wrap gap-1.5 mt-2.5">' +
-        String(v.tags || '').split(',').map(function (t) { return t.trim(); }).filter(String).map(function (t) {
-          return '<span class="' + CHIP + '">#' + esc(t) + '</span>';
-        }).join('') +
-        (v.pilar ? '<span class="' + CHIP + ' !bg-primary-50 !text-primary-600">' + esc(v.pilar) + '</span>' : '') +
-        (nombreProyecto[v.proyecto_id] ? '<span class="' + CHIP + '">📁 ' + esc(nombreProyecto[v.proyecto_id]) + '</span>' : '') +
-      '</div>' +
-      (v.link ? '<a class="inline-block mt-2.5 text-sm font-semibold text-primary-600 hover:underline" target="_blank" rel="noopener" href="' + esc(v.link) + '">Abrir enlace ↗</a>' : '') +
-      '</div>';
-  }).join('') : '<p class="text-sm text-slate-400 col-span-full">Nada en la bóveda' + (q ? ' para «' + esc(q) + '»' : '') + '.</p>';
+function tarjetaVencimiento(v) {
+  var urgente = (v.dias !== null && v.dias <= 3) || (v.km && v.km.faltan <= 0);
+  return '<div class="py-3 border-b border-slate-100 last:border-0">' +
+    '<div class="flex items-center gap-2 flex-wrap">' +
+      '<a class="font-semibold text-primary-600 cursor-pointer hover:underline" href="#ficha/' + v.ficha_id + '">' +
+        esc(v.fichaIcono || '📇') + ' ' + esc(v.fichaNombre) + '</a>' +
+      '<span class="font-semibold">· ' + esc(v.titulo) + '</span>' +
+      '<span class="flex-1"></span>' +
+      '<span class="' + CHIP + (urgente ? ' !bg-red-100 !text-red-600' : '') + '">' + cuandoTexto(v) + '</span>' +
+      '<span class="' + CHIP + '">' + recurrenciaTexto(v) + '</span></div>' +
+    (v.km ? '<div class="text-xs text-slate-500 mt-1">🚗 ' + v.km.actual.toLocaleString('es-CL') + ' / ' +
+      v.km.objetivo.toLocaleString('es-CL') + ' km — ' +
+      (v.km.faltan <= 0 ? '<b class="text-red-600">kilometraje cumplido</b>' : 'faltan ' + v.km.faltan.toLocaleString('es-CL') + ' km') + '</div>' : '') +
+    (v.ultimoRegalo ? '<div class="mt-1.5 text-[12.5px] bg-amber-50 text-amber-700 rounded-lg px-2.5 py-1.5">' +
+      '🎁 El año pasado: <b>' + esc(v.ultimoRegalo.titulo) + '</b> (' + fmtDate(v.ultimoRegalo.fecha) + ')</div>' : '') +
+    (v.notas ? '<div class="text-xs text-slate-400 mt-1">' + esc(v.notas) + '</div>' : '') +
+    '<div class="flex gap-2 mt-2">' +
+      '<button class="text-xs font-semibold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-lg" ' +
+        'onclick="completarVencimiento(\'' + v.id + '\')">✔ Hecho / al día</button>' +
+      '<button class="text-xs font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg" ' +
+        'onclick="formVencimiento(null, \'' + v.id + '\')">Editar</button>' +
+      trashBtn('vencimientos', v.id) +
+    '</div></div>';
 }
 
-function formVault(id) {
-  Promise.all([cachedList('vault'), cachedList('proyectos')]).then(function (res) {
-    var v = id ? res[0].find(function (x) { return x.id === id; }) || {} : {};
-    openModal(id ? 'Editar recurso' : 'Nuevo recurso',
-      '<form onsubmit="return submitVault(event, \'' + (id || '') + '\')">' +
-      field('Título', '<input name="titulo" required class="' + INPUT + '" value="' + esc(v.titulo) + '">') +
+function completarVencimiento(id) {
+  loader(true);
+  rpc('apiCompletarVencimiento', id).then(function (v) {
+    loader(false);
+    delete state.cache.vencimientos;
+    toast(String(v.activo) === 'false' ? 'Listo, vencimiento cerrado ✔' : 'Al día ✔ Próxima vez: ' + fmtDate(v.proxima_fecha));
+    route();
+  });
+}
+
+/* ---------- Fichas (banco de datos) ---------- */
+
+RENDER.fichas = function () {
+  loader(true);
+  Promise.all([cachedList('fichas'), cachedList('registros'), cachedList('vencimientos')]).then(function () {
+    loader(false);
+    view(
+      viewHeader('Fichas', 'Tu banco de datos vital: personas, activos y temas, con su historial') +
+      '<input class="' + INPUT + ' mb-4" placeholder="🔍 Buscar en fichas y registros…" ' +
+        'value="' + esc(state.fichaQuery) + '" oninput="state.fichaQuery=this.value;pintarFichas()">' +
+      '<div id="fichas-list"></div>' +
+      '<button class="' + FAB + '" onclick="formFicha()">+</button>'
+    );
+    pintarFichas();
+  });
+};
+
+function pintarFichas() {
+  var q = state.fichaQuery.toLowerCase();
+  var fichas = state.cache.fichas || [];
+  var registros = state.cache.registros || [];
+  var vencimientos = (state.cache.vencimientos || []).filter(function (v) { return String(v.activo) !== 'false'; });
+
+  var visibles = fichas.filter(function (f) {
+    return !q || [f.nombre, f.area, f.tipo, f.notas].join(' ').toLowerCase().indexOf(q) !== -1;
+  });
+  var regsMatch = q ? registros.filter(function (r) {
+    return [r.titulo, r.detalle, r.tags, r.tipo].join(' ').toLowerCase().indexOf(q) !== -1;
+  }) : [];
+
+  var porFicha = {};
+  registros.forEach(function (r) { porFicha[r.ficha_id] = (porFicha[r.ficha_id] || 0) + 1; });
+  var nombreFicha = {};
+  fichas.forEach(function (f) { nombreFicha[f.id] = f; });
+
+  $('#fichas-list').innerHTML =
+    '<div class="grid grid-cols-2 sm:grid-cols-3 gap-3.5">' +
+    (visibles.length ? visibles.map(function (f) {
+      var venc = vencimientos.filter(function (v) { return v.ficha_id === f.id; })
+        .sort(function (a, b) { return (a.proxima_fecha || '9999') < (b.proxima_fecha || '9999') ? -1 : 1; })[0];
+      return '<a href="#ficha/' + f.id + '" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 block hover:border-primary-500">' +
+        '<div class="text-3xl">' + esc(f.icono || (FICHA_TIPOS[f.tipo] || '📂').split(' ')[0]) + '</div>' +
+        '<div class="font-bold mt-1.5 leading-tight">' + esc(f.nombre) + '</div>' +
+        '<div class="text-xs text-slate-400 mt-0.5">' + esc(f.area || '') + (f.area ? ' · ' : '') +
+          (porFicha[f.id] || 0) + ' registro' + ((porFicha[f.id] || 0) === 1 ? '' : 's') + '</div>' +
+        (venc && venc.proxima_fecha ? '<div class="text-[11.5px] font-semibold text-amber-600 mt-1.5">⏰ ' +
+          esc(venc.titulo) + ' · ' + fmtDate(venc.proxima_fecha) + '</div>' : '') +
+        '</a>';
+    }).join('') : '<p class="text-sm text-slate-400 col-span-full">Sin fichas' + (q ? ' para «' + esc(q) + '»' : '. Crea la primera con +: tu mamá, el auto, la casa, el colegio…') + '</p>') +
+    '</div>' +
+    (regsMatch.length ?
+      '<div class="' + CARD + ' mt-4"><h3 class="' + H3 + '">Registros que coinciden</h3>' +
+      regsMatch.slice(0, 12).map(function (r) {
+        var f = nombreFicha[r.ficha_id];
+        return '<a href="#ficha/' + r.ficha_id + '" class="flex items-center gap-2.5 py-2 border-b border-slate-100 last:border-0">' +
+          '<span class="text-lg">' + regIcono(r.tipo) + '</span>' +
+          '<div class="flex-1 min-w-0"><div class="font-semibold text-sm truncate">' + esc(r.titulo) + '</div>' +
+          '<div class="text-xs text-slate-400">' + (f ? esc(f.nombre) + ' · ' : '') + fmtDate(r.fecha) + '</div></div></a>';
+      }).join('') + '</div>' : '');
+}
+
+/* ---------- Detalle de ficha ---------- */
+
+function renderFichaDetalle(id) {
+  loader(true);
+  rpc('apiFichaDetalle', id).then(function (d) {
+    loader(false);
+    var f = d.ficha;
+    var datos = {};
+    try { datos = JSON.parse(f.datos_json || '{}') || {}; } catch (e) {}
+    state.cache['ficha_' + id] = d;
+    view(
+      '<a href="#fichas" class="text-sm font-semibold text-primary-600">‹ Fichas</a>' +
+      '<div class="' + CARD + ' mt-3">' +
+        '<div class="flex items-center gap-3.5">' +
+          '<div class="text-4xl">' + esc(f.icono || (FICHA_TIPOS[f.tipo] || '📂').split(' ')[0]) + '</div>' +
+          '<div class="flex-1"><div class="text-xl font-bold">' + esc(f.nombre) + '</div>' +
+            '<div class="text-sm text-slate-400">' + esc(FICHA_TIPOS[f.tipo] || f.tipo || '') +
+            (f.area ? ' · ' + esc(f.area) : '') + '</div></div>' +
+          '<button class="' + BTN_GHOST + ' !px-3 !py-2" onclick="formFicha(\'' + f.id + '\')">✏️</button></div>' +
+        '<div class="flex flex-wrap gap-2 mt-3">' +
+          (datos.cumpleanos ? '<span class="' + CHIP + '">🎂 ' + fmtDate(datos.cumpleanos) + '</span>' : '') +
+          (datos.km_actual !== undefined && datos.km_actual !== '' ?
+            '<button class="' + CHIP + ' cursor-pointer" onclick="pedirKm(\'' + f.id + '\', ' + (Number(datos.km_actual) || 0) + ')">🚗 ' +
+            Number(datos.km_actual).toLocaleString('es-CL') + ' km · actualizar</button>' : '') +
+        '</div>' +
+        (f.notas ? '<p class="text-sm text-slate-500 mt-2.5">' + esc(f.notas) + '</p>' : '') +
+        '<div class="flex gap-2.5 mt-4">' +
+          '<button class="' + BTN + ' flex-1 !py-2 text-sm" onclick="formRegistro(\'' + f.id + '\')">+ Registro</button>' +
+          '<button class="' + BTN_GHOST + ' flex-1 !py-2 text-sm" onclick="formVencimiento(\'' + f.id + '\')">+ Vencimiento</button>' +
+        '</div></div>' +
+
+      (d.vencimientos.length ?
+        '<div class="' + CARD + '"><h3 class="' + H3 + '">Vencimientos</h3>' +
+        d.vencimientos.map(function (v) {
+          v.fichaNombre = f.nombre; v.fichaIcono = f.icono;
+          return tarjetaVencimiento(v);
+        }).join('') + '</div>' : '') +
+
+      '<div class="' + CARD + '"><h3 class="' + H3 + '">Historial</h3>' +
+        (d.registros.length ? d.registros.map(function (r) {
+          return '<div class="flex items-start gap-3 py-3 border-b border-slate-100 last:border-0">' +
+            '<span class="text-xl">' + regIcono(r.tipo) + '</span>' +
+            '<div class="flex-1 min-w-0">' +
+              '<div class="font-semibold cursor-pointer" onclick="formRegistro(\'' + f.id + '\', \'' + r.id + '\')">' + esc(r.titulo) + '</div>' +
+              '<div class="text-xs text-slate-400">' + regNombre(r.tipo) + ' · ' + fmtDate(r.fecha) +
+                (r.tags ? ' · ' + esc(r.tags) : '') + '</div>' +
+              (r.detalle ? '<p class="text-sm text-slate-500 mt-1">' + esc(r.detalle) + '</p>' : '') +
+              (r.link ? '<a class="inline-block mt-1 text-sm font-semibold text-primary-600 hover:underline" target="_blank" rel="noopener" href="' + esc(r.link) + '">Ver adjunto ↗</a>' : '') +
+            '</div>' + trashBtn('registros', r.id) + '</div>';
+        }).join('') : '<p class="text-sm text-slate-400">Sin registros aún. Anota aquí controles, mantenciones, regalos, recuerdos…</p>') +
+      '</div>'
+    );
+  });
+}
+
+function pedirKm(fichaId, actual) {
+  var km = prompt('Kilometraje actual:', actual);
+  if (km === null || km === '') return;
+  loader(true);
+  rpc('apiActualizarKm', fichaId, Number(km)).then(function () {
+    loader(false);
+    delete state.cache.fichas;
+    toast('Kilometraje actualizado');
+    route();
+  });
+}
+
+/* ---------- Formularios del banco de datos ---------- */
+
+function selectFicha(name, seleccionada, requerido) {
+  return '<select name="' + name + '" class="' + INPUT + '" ' + (requerido ? 'required' : '') + '>' +
+    '<option value="">— Elige una ficha —</option>' +
+    (state.cache.fichas || []).map(function (f) {
+      return '<option value="' + f.id + '" ' + (seleccionada === f.id ? 'selected' : '') + '>' +
+        esc((f.icono ? f.icono + ' ' : '') + f.nombre) + '</option>';
+    }).join('') + '</select>';
+}
+
+function formFicha(id) {
+  cachedList('fichas').then(function (fichas) {
+    var f = id ? fichas.find(function (x) { return x.id === id; }) || {} : {};
+    var datos = {};
+    try { datos = JSON.parse(f.datos_json || '{}') || {}; } catch (e) {}
+    openModal(id ? 'Editar ficha' : 'Nueva ficha',
+      '<form onsubmit="return submitFicha(event, \'' + (id || '') + '\')">' +
+      field('Nombre', '<input name="nombre" required class="' + INPUT + '" value="' + esc(f.nombre) + '" placeholder="Mamá, Auto, Casa, Colegio…">') +
       '<div class="grid grid-cols-2 gap-2.5">' +
-      field('Tipo (PARA)', '<select name="tipo" class="' + INPUT + '">' +
-        ['recurso', 'archivo'].map(function (t) {
-          return '<option ' + ((v.tipo || 'recurso') === t ? 'selected' : '') + '>' + t + '</option>';
+      field('Tipo', '<select name="tipo" class="' + INPUT + '">' +
+        Object.keys(FICHA_TIPOS).map(function (t) {
+          return '<option value="' + t + '" ' + ((f.tipo || 'tema') === t ? 'selected' : '') + '>' + FICHA_TIPOS[t] + '</option>';
         }).join('') + '</select>') +
-      field('Pilar (PPV)', '<select name="pilar" class="' + INPUT + '"><option value="">—</option>' +
-        state.boot.pilares.map(function (pl) {
-          return '<option ' + (v.pilar === pl ? 'selected' : '') + '>' + esc(pl) + '</option>';
-        }).join('') + '</select>') +
+      field('Ícono (emoji)', '<input name="icono" class="' + INPUT + '" value="' + esc(f.icono) + '" placeholder="👩 🚗 🏠 🏫">') +
+      field('Área', '<input name="area" class="' + INPUT + '" value="' + esc(f.area) + '" placeholder="Familia, Hogar, Salud…">') +
+      field('Cumpleaños / fecha clave', '<input type="date" name="cumpleanos" class="' + INPUT + '" value="' + esc(datos.cumpleanos) + '">') +
       '</div>' +
-      field('Tags (separados por coma)', '<input name="tags" class="' + INPUT + '" value="' + esc(v.tags) + '" placeholder="finanzas, lectura…">') +
-      field('Contenido / nota', '<textarea name="contenido" class="' + INPUT + ' min-h-[90px]">' + esc(v.contenido) + '</textarea>') +
-      field('Enlace', '<input type="url" name="link" class="' + INPUT + '" value="' + esc(v.link) + '" placeholder="https://…">') +
-      field('Proyecto vinculado', '<select name="proyecto_id" class="' + INPUT + '"><option value="">—</option>' +
-        res[1].map(function (p) {
-          return '<option value="' + p.id + '" ' + (v.proyecto_id === p.id ? 'selected' : '') + '>' + esc(p.titulo) + '</option>';
-        }).join('') + '</select>') +
+      field('Kilometraje actual (si es vehículo)', '<input type="number" name="km_actual" class="' + INPUT + '" value="' + esc(datos.km_actual) + '" placeholder="Déjalo vacío si no aplica">') +
+      field('Notas', '<textarea name="notas" class="' + INPUT + ' min-h-[70px]">' + esc(f.notas) + '</textarea>') +
       botonesForm() + '</form>');
   });
 }
 
-function submitVault(e, id) {
+function submitFicha(e, id) {
   e.preventDefault();
   var obj = formData(e.target);
   if (id) obj.id = id;
-  var prev = id ? (state.cache.vault || []).find(function (x) { return x.id === id; }) : null;
+  var prev = id ? (state.cache.fichas || []).find(function (x) { return x.id === id; }) : null;
+  var datos = {};
+  try { datos = prev ? JSON.parse(prev.datos_json || '{}') || {} : {}; } catch (err) {}
+  if (obj.cumpleanos) datos.cumpleanos = obj.cumpleanos; else delete datos.cumpleanos;
+  if (obj.km_actual !== '') datos.km_actual = Number(obj.km_actual); else delete datos.km_actual;
+  delete obj.cumpleanos;
+  delete obj.km_actual;
+  obj.datos_json = JSON.stringify(datos);
   obj.creado = prev ? prev.creado : state.boot.hoy;
-  guardar('vault', obj);
+  guardar('fichas', obj, 'Ficha guardada');
+  return false;
+}
+
+function formRegistro(fichaId, id) {
+  Promise.all([cachedList('fichas'), cachedList('registros')]).then(function (res) {
+    var r = id ? res[1].find(function (x) { return x.id === id; }) || {} : {};
+    openModal(id ? 'Editar registro' : 'Nuevo registro',
+      '<form onsubmit="return submitRegistro(event, \'' + (id || '') + '\')">' +
+      field('Ficha', selectFicha('ficha_id', r.ficha_id || fichaId, true)) +
+      '<div class="grid grid-cols-2 gap-2.5">' +
+      field('Tipo', '<select name="tipo" class="' + INPUT + '">' +
+        Object.keys(REG_TIPOS).map(function (t) {
+          return '<option value="' + t + '" ' + ((r.tipo || 'nota') === t ? 'selected' : '') + '>' + REG_TIPOS[t] + '</option>';
+        }).join('') + '</select>') +
+      field('Fecha', '<input type="date" name="fecha" class="' + INPUT + '" value="' + esc(r.fecha || state.boot.hoy) + '">') +
+      '</div>' +
+      field('Título', '<input name="titulo" required class="' + INPUT + '" value="' + esc(r.titulo) + '" placeholder="Mantención 60.000 km, Regalo cumpleaños…">') +
+      field('Detalle', '<textarea name="detalle" class="' + INPUT + ' min-h-[80px]" placeholder="Qué se hizo, qué se dijo, valores…">' + esc(r.detalle) + '</textarea>') +
+      '<div class="grid grid-cols-2 gap-2.5">' +
+      field('Tags', '<input name="tags" class="' + INPUT + '" value="' + esc(r.tags) + '" placeholder="taller, urgente…">') +
+      field('Enlace (opcional)', '<input type="url" name="link" class="' + INPUT + '" value="' + esc(r.link) + '" placeholder="https://…">') +
+      '</div>' +
+      field('Adjuntar foto o documento', '<input type="file" name="adjunto" class="' + INPUT + '" accept="image/*,.pdf">') +
+      botonesForm() + '</form>');
+  });
+}
+
+function submitRegistro(e, id) {
+  e.preventDefault();
+  var formEl = e.target;
+  var obj = formData(formEl);
+  delete obj.adjunto;
+  if (id) obj.id = id;
+  var prev = id ? (state.cache.registros || []).find(function (x) { return x.id === id; }) : null;
+  obj.creado = prev ? prev.creado : state.boot.hoy;
+  if (prev && !obj.link) obj.link = prev.link;
+  obj.datos_json = prev ? prev.datos_json : '';
+
+  var file = formEl.querySelector('input[type=file]').files[0];
+  var subida = Promise.resolve();
+  if (file) {
+    if (file.size > 4 * 1024 * 1024) {
+      toast('El adjunto supera 4 MB; usa un enlace de Drive en su lugar');
+      return false;
+    }
+    loader(true);
+    subida = new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result).split(',')[1]); };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    }).then(function (b64) {
+      return rpc('apiSubirAdjunto', file.name, file.type || 'application/octet-stream', b64);
+    }).then(function (adj) {
+      obj.link = adj.url;
+    });
+  }
+  subida.then(function () {
+    delete state.cache['ficha_' + obj.ficha_id];
+    return guardar('registros', obj, 'Registro guardado');
+  });
+  return false;
+}
+
+function formVencimiento(fichaId, id) {
+  Promise.all([cachedList('fichas'), cachedList('vencimientos')]).then(function (res) {
+    var v = id ? res[1].find(function (x) { return x.id === id; }) || {} : {};
+    openModal(id ? 'Editar vencimiento' : 'Nuevo vencimiento',
+      '<form onsubmit="return submitVencimiento(event, \'' + (id || '') + '\')">' +
+      field('Ficha', selectFicha('ficha_id', v.ficha_id || fichaId, true)) +
+      field('Título', '<input name="titulo" required class="' + INPUT + '" value="' + esc(v.titulo) + '" placeholder="Contribuciones, Cumpleaños, Mantención…">') +
+      '<div class="grid grid-cols-2 gap-2.5">' +
+      field('Próxima fecha', '<input type="date" name="proxima_fecha" class="' + INPUT + '" value="' + esc(v.proxima_fecha) + '">') +
+      field('Se repite', '<select name="recurrencia" class="' + INPUT + '">' +
+        [['unica', 'Una vez'], ['anual', 'Cada año'], ['meses', 'Cada X meses']].map(function (o) {
+          return '<option value="' + o[0] + '" ' + ((v.recurrencia || 'unica') === o[0] ? 'selected' : '') + '>' + o[1] + '</option>';
+        }).join('') + '</select>') +
+      field('Cada cuántos meses', '<input type="number" name="intervalo" min="1" class="' + INPUT + '" value="' + esc(v.intervalo || '') + '" placeholder="Solo si es cada X meses">') +
+      field('Avisar con (días)', '<input type="number" name="aviso_dias" min="0" class="' + INPUT + '" value="' + esc(v.aviso_dias || 7) + '">') +
+      '</div>' +
+      field('O al llegar a (km)', '<input type="number" name="por_km" class="' + INPUT + '" value="' + esc(v.por_km) + '" placeholder="Solo para mantenciones por kilometraje">') +
+      field('Notas', '<input name="notas" class="' + INPUT + '" value="' + esc(v.notas) + '">') +
+      botonesForm() + '</form>');
+  });
+}
+
+function submitVencimiento(e, id) {
+  e.preventDefault();
+  var obj = formData(e.target);
+  if (id) obj.id = id;
+  var prev = id ? (state.cache.vencimientos || []).find(function (x) { return x.id === id; }) : null;
+  obj.activo = 'true';
+  obj.creado = prev ? prev.creado : state.boot.hoy;
+  guardar('vencimientos', obj, 'Vencimiento guardado');
   return false;
 }
 
@@ -961,6 +1261,10 @@ RENDER.ajustes = function () {
       field('Tu nombre', '<input name="nombre" class="' + INPUT + '" value="' + esc(c.nombre) + '" placeholder="¿Cómo quieres que te salude?">') +
       field('Símbolo de moneda', '<input name="moneda" class="' + INPUT + '" value="' + esc(c.moneda || '$') + '">') +
       field('Pilares PPV (separados por coma)', '<input name="pilares" class="' + INPUT + '" value="' + esc(state.boot.pilares.join(', ')) + '">') +
+      field('Avisos por correo de vencimientos', '<select name="avisos_correo" class="' + INPUT + '">' +
+        '<option value="false" ' + (c.avisos_correo !== 'true' ? 'selected' : '') + '>No, solo dentro de la app</option>' +
+        '<option value="true" ' + (c.avisos_correo === 'true' ? 'selected' : '') + '>Sí, correo diario si algo vence pronto</option>' +
+        '</select><p class="text-xs text-slate-400 mt-1">Requiere tener activo el rollup nocturno (más abajo).</p>') +
       '<button class="' + BTN + ' w-full" type="submit">Guardar</button></form></div>' +
 
     '<div class="' + CARD + '"><h3 class="' + H3 + '">Cascada de revisión</h3>' +
