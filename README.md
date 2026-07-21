@@ -1,28 +1,35 @@
 # Life OS 🌱
 
-Tu sistema operativo de vida personal: una plataforma de gestión de estilo de
-vida y bienestar construida sobre **Google Apps Script**, con **Google Sheets**
-como base de datos. Funciona como asistente de bolsillo en el móvil y como
-panel completo en escritorio, todo desde una misma web app privada en tu
-cuenta de Google.
+Tu sistema operativo de vida personal según la *Especificación Maestra de
+Arquitectura (GAS + Tailwind)*: infraestructura unificada para gestionar
+atención, tiempo y energía, construida sobre **Google Apps Script**, con
+**Google Sheets** como base de datos relacional serverless y **Tailwind CSS**
+en el frontend. Funciona como asistente de bolsillo en el móvil y como panel
+completo en escritorio, todo desde una misma web app privada en tu cuenta de
+Google.
 
-Ver el plan de trabajo y las fases en [`PLAN.md`](PLAN.md).
+Marco metodológico: **PPV** (Pillars, Pipelines & Vaults) + **PARA** +
+**GTD** + **WOOP**. Ver el plan de trabajo y el roadmap en [`PLAN.md`](PLAN.md).
 
 ## Módulos
 
-☀️ **Hoy** (dashboard) · 🔁 **Hábitos** · ✅ **Tareas** · 💰 **Finanzas** ·
-❤️ **Salud** · 📓 **Diario** · 🎯 **Metas** · ⚙️ **Ajustes**
+☀️ **Hoy** (captura rápida al Inbox + resumen) · ✅ **Tareas** (Kanban GTD
+drag-and-drop) · 🔁 **Hábitos** (grid de calor 365 días) · 📦 **Vault**
+(búsqueda en vivo) · 🧭 **Revisión** (radiales por pilar PPV + rollups) ·
+📁 **Proyectos** (PARA) · 🎯 **Metas** (WOOP) · 💰 **Finanzas** · ❤️ **Salud** ·
+📓 **Diario** · ⚙️ **Ajustes**
 
 ## Estructura
 
 ```
 src/
-  appsscript.json   Manifiesto del proyecto GAS (web app privada, zona horaria)
+  appsscript.json   Manifiesto del proyecto GAS (web app privada "Solo yo")
   Main.js           doGet() e include() — punto de entrada de la web app
   Db.js             Capa de datos: SCHEMA de módulos + CRUD sobre Google Sheets
-  Api.js            API para el cliente (google.script.run)
-  index.html        Shell de la SPA
-  styles.html       Estilos (mobile-first, sidebar en escritorio)
+  Api.js            API para el cliente (dashboard, GTD, hábitos, revisión)
+  Triggers.js       Cascada de revisión: rollups nocturnos Diario→Semanal→Mensual
+  index.html        Shell de la SPA (carga Tailwind por CDN)
+  styles.html       Complementos CSS (heatmap, checks, kanban, spinner)
   app.html          Lógica de cliente: router, vistas y formularios
 ```
 
@@ -73,13 +80,23 @@ clasp deploy   # o actualiza la implementación existente para mantener la URL
 > `clasp deploy -i <deploymentId>` para actualizar la implementación existente
 > y que la URL no cambie.
 
+### Rollups automáticos (cascada de revisión)
+
+En **Ajustes → Cascada de revisión** pulsa "Activar rollup nocturno": se
+instala un trigger diario (23:00) que consolida tu rendimiento en `DB_Reviews`
+(cada noche el día; los domingos la semana; el último día del mes, el mes).
+La primera vez Google pedirá autorizar el script.
+
 ## Cómo moldearlo a tu medida
 
 - **Nuevo dominio de vida**: agrega una entrada al objeto `SCHEMA` en
   `src/Db.js` (pestaña + columnas) y una vista en `src/app.html`
   (entrada en `VIEWS` + función `RENDER.<id>`). El CRUD genérico
   (`apiList`/`apiSave`/`apiDelete`) ya funciona para cualquier módulo del esquema.
+- **Pilares PPV**: edítalos desde Ajustes (lista separada por comas); se usan
+  en Proyectos, Metas, Vault y Revisión.
 - **Preferencias**: nombre y moneda se configuran desde Ajustes; puedes añadir
   más claves de configuración sin tocar la base de datos.
-- **Estilo**: los colores y radios viven como variables CSS al inicio de
-  `src/styles.html`.
+- **Estilo**: Tailwind se configura en `src/index.html` (`tailwind.config`) y
+  las clases compartidas de componentes viven como constantes (`CARD`, `BTN`,
+  `INPUT`…) al inicio de `src/app.html`.

@@ -1,42 +1,58 @@
 /**
- * Capa de datos de Life OS sobre Google Sheets.
+ * Capa de datos de Life OS sobre Google Sheets (base relacional serverless).
  *
  * SCHEMA es la única fuente de verdad de los módulos: para agregar un dominio
  * de vida nuevo basta con añadir una entrada aquí (y su vista en app.html).
  * La primera columna de cada módulo debe ser la clave primaria.
+ *
+ * Arquitectura según la Especificación Maestra (PPV + PARA + GTD):
+ *  - DB_Projects: proyectos anclados a un Área (PARA) y un Pilar (PPV).
+ *  - DB_Tasks: tareas GTD con contexto y estado de Kanban (inbox/next/done).
+ *  - DB_Habits: hábitos con log de check-ins en un campo JSON (log_json),
+ *    lo que permite flexibilidad de esquema sin alterar columnas.
+ *  - DB_Vault: bóveda de conocimiento (Recursos/Archivo de PARA) con tags.
+ *  - DB_Reviews: rollups de la cascada de revisión (diario/semanal/mensual).
  */
 
 var DB_PROP_KEY = 'LIFEOS_DB_ID';
 var DB_NAME = 'Life OS DB';
 
 var SCHEMA = {
+  proyectos: {
+    sheet: 'DB_Projects',
+    cols: ['id', 'titulo', 'area', 'pilar', 'estado', 'deadline', 'creado']
+  },
   tareas: {
-    sheet: 'Tareas',
-    cols: ['id', 'titulo', 'notas', 'prioridad', 'estado', 'fecha_limite', 'creado']
+    sheet: 'DB_Tasks',
+    cols: ['id', 'proyecto_id', 'accion', 'contexto', 'prioridad', 'estado', 'fecha', 'creado']
   },
   habitos: {
-    sheet: 'Habitos',
-    cols: ['id', 'nombre', 'icono', 'meta_semanal', 'activo', 'creado']
+    sheet: 'DB_Habits',
+    cols: ['id', 'nombre', 'icono', 'frecuencia', 'meta_semanal', 'activo', 'log_json', 'creado']
   },
-  habitos_log: {
-    sheet: 'HabitosLog',
-    cols: ['id', 'habito_id', 'fecha']
+  vault: {
+    sheet: 'DB_Vault',
+    cols: ['id', 'titulo', 'tipo', 'tags', 'contenido', 'link', 'pilar', 'proyecto_id', 'creado']
+  },
+  metas: {
+    sheet: 'DB_Goals',
+    cols: ['id', 'titulo', 'pilar', 'progreso', 'fecha_objetivo', 'obstaculo', 'plan', 'estado', 'creado']
   },
   finanzas: {
-    sheet: 'Finanzas',
+    sheet: 'DB_Finance',
     cols: ['id', 'tipo', 'categoria', 'monto', 'descripcion', 'fecha']
   },
   salud: {
-    sheet: 'Salud',
+    sheet: 'DB_Health',
     cols: ['id', 'tipo', 'valor', 'nota', 'fecha']
   },
   diario: {
-    sheet: 'Diario',
+    sheet: 'DB_Journal',
     cols: ['id', 'fecha', 'animo', 'texto']
   },
-  metas: {
-    sheet: 'Metas',
-    cols: ['id', 'titulo', 'dominio', 'progreso', 'fecha_objetivo', 'estado', 'creado']
+  revisiones: {
+    sheet: 'DB_Reviews',
+    cols: ['id', 'tipo', 'periodo', 'datos_json', 'creado']
   },
   config: {
     sheet: 'Config',

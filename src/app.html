@@ -1,7 +1,8 @@
 <script>
 /* ===================== Infraestructura de cliente ===================== */
 
-var state = { boot: null, cache: {} };
+var state = { boot: null, cache: {}, vaultQuery: '', filtros: { contexto: '', proyecto: '' } };
+var MOODS = ['😞', '😕', '😐', '🙂', '😄'];
 
 function rpc(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
@@ -9,6 +10,7 @@ function rpc(fn) {
     var runner = google.script.run
       .withSuccessHandler(resolve)
       .withFailureHandler(function (err) {
+        loader(false);
         toast('Error: ' + (err && err.message ? err.message : err));
         reject(err);
       });
@@ -34,7 +36,7 @@ function toast(msg) {
 
 function loader(on) {
   var el = $('#loader');
-  el.classList.add('overlay');
+  el.classList.add('bg-slate-100/60');
   el.classList.toggle('hidden', !on);
 }
 
@@ -61,46 +63,105 @@ function fmtMoney(n) {
 
 function fmtDate(iso) {
   if (!iso) return '';
-  var p = iso.split('-');
-  return p[2] + '/' + p[1] + '/' + p[0];
+  var p = String(iso).split('-');
+  return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : iso;
+}
+
+function isoLocal(d) {
+  return d.getFullYear() + '-' +
+    String(d.getMonth() + 1).padStart(2, '0') + '-' +
+    String(d.getDate()).padStart(2, '0');
+}
+
+/* ---- Clases Tailwind reutilizadas ---- */
+var CARD = 'bg-white rounded-2xl border border-slate-200 shadow-sm p-4 mb-4';
+var H3 = 'text-xs font-semibold uppercase tracking-wide text-slate-400 mb-3';
+var BTN = 'inline-flex items-center justify-center gap-1.5 bg-primary-600 hover:bg-primary-700 text-white font-semibold px-4 py-2.5 rounded-xl';
+var BTN_GHOST = 'inline-flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-4 py-2.5 rounded-xl';
+var INPUT = 'w-full px-3 py-2.5 border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-primary-500/40 focus:border-primary-500';
+var LABEL = 'block text-[13px] font-semibold mb-1.5';
+var CHIP = 'text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 whitespace-nowrap';
+var FAB = 'fixed right-5 bottom-24 lg:bottom-8 w-14 h-14 rounded-full bg-primary-600 text-white text-2xl shadow-lg shadow-primary-500/40 z-30';
+
+function field(label, inner) {
+  return '<div class="mb-3.5"><label class="' + LABEL + '">' + label + '</label>' + inner + '</div>';
+}
+
+function botonesForm() {
+  return '<div class="flex gap-2.5 mt-4">' +
+    '<button type="button" class="' + BTN_GHOST + ' flex-1" onclick="closeModal()">Cancelar</button>' +
+    '<button type="submit" class="' + BTN + ' flex-1">Guardar</button></div>';
+}
+
+function viewHeader(titulo, sub) {
+  return '<h1 class="text-2xl font-bold mt-1">' + titulo + '</h1>' +
+    '<p class="text-sm text-slate-500 mb-5">' + sub + '</p>';
+}
+
+function chipPrioridad(p) {
+  var cls = p === 'alta' ? 'bg-red-100 text-red-600'
+    : p === 'baja' ? 'bg-emerald-100 text-emerald-600'
+    : 'bg-amber-100 text-amber-600';
+  return '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ' + cls + '">' + esc(p || 'media') + '</span>';
 }
 
 /* ===================== Navegación ===================== */
 
 var VIEWS = [
-  { id: 'hoy',      nombre: 'Hoy',      ico: '☀️', mobile: true },
-  { id: 'habitos',  nombre: 'Hábitos',  ico: '🔁', mobile: true },
-  { id: 'tareas',   nombre: 'Tareas',   ico: '✅', mobile: true },
-  { id: 'finanzas', nombre: 'Finanzas', ico: '💰', mobile: true },
-  { id: 'salud',    nombre: 'Salud',    ico: '❤️' },
-  { id: 'diario',   nombre: 'Diario',   ico: '📓' },
-  { id: 'metas',    nombre: 'Metas',    ico: '🎯' },
-  { id: 'ajustes',  nombre: 'Ajustes',  ico: '⚙️' }
+  { id: 'hoy',       nombre: 'Hoy',       ico: '☀️', sec: 'Core', mobile: true },
+  { id: 'tareas',    nombre: 'Tareas',    ico: '✅', sec: 'Core', mobile: true },
+  { id: 'habitos',   nombre: 'Hábitos',   ico: '🔁', sec: 'Core', mobile: true },
+  { id: 'vault',     nombre: 'Vault',     ico: '📦', sec: 'Core', mobile: true },
+  { id: 'revision',  nombre: 'Revisión',  ico: '🧭', sec: 'Core' },
+  { id: 'proyectos', nombre: 'Proyectos', ico: '📁', sec: 'PARA System' },
+  { id: 'metas',     nombre: 'Metas',     ico: '🎯', sec: 'PARA System' },
+  { id: 'finanzas',  nombre: 'Finanzas',  ico: '💰', sec: 'Bienestar' },
+  { id: 'salud',     nombre: 'Salud',     ico: '❤️', sec: 'Bienestar' },
+  { id: 'diario',    nombre: 'Diario',    ico: '📓', sec: 'Bienestar' },
+  { id: 'ajustes',   nombre: 'Ajustes',   ico: '⚙️', sec: 'Sistema' }
 ];
 
 function renderNav() {
-  $('#nav-desktop').innerHTML = VIEWS.map(function (v) {
-    return '<a href="#' + v.id + '" data-view="' + v.id + '"><span>' + v.ico + '</span>' + v.nombre + '</a>';
+  var secciones = [];
+  VIEWS.forEach(function (v) {
+    if (secciones.indexOf(v.sec) === -1) secciones.push(v.sec);
+  });
+  $('#nav-desktop').innerHTML = secciones.map(function (sec) {
+    return '<div class="px-2.5 pt-4 pb-1 text-[10.5px] font-bold uppercase tracking-widest text-slate-400">' + sec + '</div>' +
+      VIEWS.filter(function (v) { return v.sec === sec; }).map(function (v) {
+        return '<a href="#' + v.id + '" data-view="' + v.id + '" ' +
+          'class="flex items-center gap-2.5 px-2.5 py-2 rounded-lg font-medium text-slate-500 hover:bg-slate-100">' +
+          '<span>' + v.ico + '</span>' + v.nombre + '</a>';
+      }).join('');
   }).join('');
 
-  var mobiles = VIEWS.filter(function (v) { return v.mobile; });
-  $('#nav-mobile').innerHTML = mobiles.map(function (v) {
-    return '<a href="#' + v.id + '" data-view="' + v.id + '"><span class="ico">' + v.ico + '</span>' + v.nombre + '</a>';
+  $('#nav-mobile').innerHTML = VIEWS.filter(function (v) { return v.mobile; }).map(function (v) {
+    return '<a href="#' + v.id + '" data-view="' + v.id + '" ' +
+      'class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 text-[10.5px] font-semibold text-slate-400">' +
+      '<span class="text-[21px]">' + v.ico + '</span>' + v.nombre + '</a>';
   }).join('') +
-  '<a href="javascript:void(0)" onclick="openMore()" data-view="mas"><span class="ico">☰</span>Más</a>';
+  '<a href="javascript:void(0)" onclick="openMore()" data-view="mas" ' +
+    'class="flex-1 flex flex-col items-center justify-center gap-0.5 py-2 text-[10.5px] font-semibold text-slate-400">' +
+    '<span class="text-[21px]">☰</span>Más</a>';
 }
 
 function openMore() {
   var extras = VIEWS.filter(function (v) { return !v.mobile; });
   openModal('Más módulos', extras.map(function (v) {
-    return '<div class="item" style="cursor:pointer" onclick="closeModal();location.hash=\'' + v.id + '\'">' +
-      '<span style="font-size:22px">' + v.ico + '</span><div class="grow title">' + v.nombre + '</div>›</div>';
+    return '<div class="flex items-center gap-3 py-3 border-b border-slate-100 last:border-0 cursor-pointer" ' +
+      'onclick="closeModal();location.hash=\'' + v.id + '\'">' +
+      '<span class="text-[22px]">' + v.ico + '</span><div class="flex-1 font-semibold">' + v.nombre + '</div>' +
+      '<span class="text-slate-300">›</span></div>';
   }).join(''));
 }
 
 function setActive(viewId) {
   document.querySelectorAll('[data-view]').forEach(function (a) {
-    a.classList.toggle('active', a.dataset.view === viewId);
+    var on = a.dataset.view === viewId;
+    a.classList.toggle('text-primary-600', on);
+    a.classList.toggle('bg-primary-50', on && a.closest('#nav-desktop') !== null);
+    if (a.closest('#nav-mobile')) a.classList.toggle('text-slate-400', !on);
+    else a.classList.toggle('text-slate-500', !on);
   });
 }
 
@@ -114,107 +175,11 @@ function route() {
   RENDER[id]();
 }
 
-/* ===================== Vistas ===================== */
+/* ===================== CRUD genérico ===================== */
 
 var RENDER = {};
 
 function view(html) { $('#view').innerHTML = html; }
-
-function saludo() {
-  var h = new Date().getHours();
-  var s = h < 12 ? 'Buenos días' : h < 20 ? 'Buenas tardes' : 'Buenas noches';
-  var nombre = state.boot.config.nombre;
-  return s + (nombre ? ', ' + esc(nombre) : '');
-}
-
-/* ---------- Hoy ---------- */
-RENDER.hoy = function () {
-  loader(true);
-  rpc('apiDashboard').then(function (d) {
-    loader(false);
-    state.dashboard = d;
-    var f = d.finanzasMes;
-    var habitosHechos = d.habitos.filter(function (h) { return h.hecho; }).length;
-    view(
-      '<div class="view-title">' + saludo() + '</div>' +
-      '<div class="view-sub">' + fmtDate(d.fecha) + '</div>' +
-
-      '<div class="grid-2">' +
-        '<div class="card"><h3>Balance del mes</h3>' +
-          '<div class="stat ' + (f.balance >= 0 ? 'pos' : 'neg') + '">' + fmtMoney(f.balance) +
-          '<small>+' + fmtMoney(f.ingresos) + ' / −' + fmtMoney(f.gastos) + '</small></div></div>' +
-        '<div class="card"><h3>Hábitos de hoy</h3>' +
-          '<div class="stat">' + habitosHechos + ' / ' + d.habitos.length +
-          '<small>' + d.tareasPendientes + ' tareas pendientes · ' + d.metasActivas + ' metas activas</small></div></div>' +
-      '</div>' +
-
-      '<div class="card"><h3>Hábitos</h3>' +
-        (d.habitos.length ? d.habitos.map(function (h) {
-          return '<div class="item">' +
-            '<button class="check ' + (h.hecho ? 'on' : '') + '" onclick="toggleHabito(\'' + h.id + '\', this)">✓</button>' +
-            '<div class="grow title">' + esc(h.icono || '') + ' ' + esc(h.nombre) + '</div></div>';
-        }).join('') : '<div class="empty">Aún no defines hábitos. Créalos en el módulo Hábitos.</div>') +
-      '</div>' +
-
-      '<div class="card"><h3>Tareas para hoy</h3>' +
-        (d.tareasHoy.length ? d.tareasHoy.map(function (t) {
-          return '<div class="item">' +
-            '<button class="check" onclick="completarTarea(\'' + t.id + '\')">✓</button>' +
-            '<div class="grow"><div class="title">' + esc(t.titulo) + '</div>' +
-            '<div class="meta">vence ' + fmtDate(t.fecha_limite) + '</div></div>' +
-            '<span class="chip ' + esc(t.prioridad) + '">' + esc(t.prioridad || 'normal') + '</span></div>';
-        }).join('') : '<div class="empty">Nada urgente para hoy 🎉</div>') +
-      '</div>' +
-
-      (d.ultimoAnimo ?
-        '<div class="card"><h3>Último ánimo</h3><div class="stat">' +
-        ['😞', '😕', '😐', '🙂', '😄'][d.ultimoAnimo.animo - 1] +
-        '<small>' + fmtDate(d.ultimoAnimo.fecha) + '</small></div></div>' : '')
-    );
-  });
-};
-
-function toggleHabito(id, btn) {
-  rpc('apiToggleHabito', id).then(function (r) {
-    if (btn) btn.classList.toggle('on', r.hecho);
-    else route();
-  });
-}
-
-function completarTarea(id) {
-  loader(true);
-  rpc('apiList', 'tareas').then(function (tareas) {
-    var t = tareas.find(function (x) { return x.id === id; });
-    if (!t) { loader(false); return; }
-    t.estado = 'hecha';
-    rpc('apiSave', 'tareas', t).then(function () {
-      loader(false);
-      toast('Tarea completada');
-      delete state.cache.tareas;
-      route();
-    });
-  });
-}
-
-/* ---------- Genérico: lista + formulario ---------- */
-
-function listView(module, opts) {
-  loader(true);
-  rpc('apiList', module).then(function (rows) {
-    loader(false);
-    state.cache[module] = rows;
-    var sorted = opts.sort ? rows.slice().sort(opts.sort) : rows;
-    view(
-      '<div class="view-title">' + opts.titulo + '</div>' +
-      '<div class="view-sub">' + opts.sub + '</div>' +
-      (opts.resumen ? opts.resumen(rows) : '') +
-      '<div class="card">' +
-        (sorted.length ? sorted.map(opts.item).join('') : '<div class="empty">' + opts.vacio + '</div>') +
-      '</div>' +
-      '<button class="fab" onclick="' + opts.nuevo + '">+</button>'
-    );
-  });
-}
 
 function guardar(module, obj, msg) {
   loader(true);
@@ -238,56 +203,229 @@ function borrar(module, id) {
   });
 }
 
-function botonesForm(cancelExtra) {
-  return '<div class="form-actions">' +
-    '<button type="button" class="btn ghost" onclick="closeModal()">Cancelar</button>' +
-    '<button type="submit" class="btn">Guardar</button></div>';
+function cachedList(module) {
+  if (state.cache[module]) return Promise.resolve(state.cache[module]);
+  return rpc('apiList', module).then(function (rows) {
+    state.cache[module] = rows;
+    return rows;
+  });
 }
 
-/* ---------- Tareas ---------- */
-RENDER.tareas = function () {
-  listView('tareas', {
-    titulo: 'Tareas', sub: 'Tus pendientes, con prioridad y fecha límite',
-    vacio: 'Sin tareas. Toca + para crear la primera.',
-    nuevo: 'formTarea()',
-    sort: function (a, b) {
-      if ((a.estado === 'hecha') !== (b.estado === 'hecha')) return a.estado === 'hecha' ? 1 : -1;
-      return (a.fecha_limite || '9999') < (b.fecha_limite || '9999') ? -1 : 1;
-    },
-    item: function (t) {
-      var done = t.estado === 'hecha';
-      return '<div class="item ' + (done ? 'done' : '') + '">' +
-        '<button class="check ' + (done ? 'on' : '') + '" onclick="marcarTarea(\'' + t.id + '\')">✓</button>' +
-        '<div class="grow" style="cursor:pointer" onclick="formTarea(\'' + t.id + '\')">' +
-          '<div class="title">' + esc(t.titulo) + '</div>' +
-          '<div class="meta">' + (t.fecha_limite ? 'vence ' + fmtDate(t.fecha_limite) : 'sin fecha') + '</div></div>' +
-        '<span class="chip ' + esc(t.prioridad) + '">' + esc(t.prioridad || 'normal') + '</span>' +
-        '<button class="icon-btn" onclick="borrar(\'tareas\',\'' + t.id + '\')">🗑</button></div>';
-    }
+var TRASH = '<button class="text-slate-300 hover:text-red-500 px-1.5" onclick="event.stopPropagation();borrar(\'%M\',\'%I\')">🗑</button>';
+function trashBtn(module, id) {
+  return TRASH.replace('%M', module).replace('%I', id);
+}
+
+/* ===================== Hoy (Core Dashboard) ===================== */
+
+function saludo() {
+  var h = new Date().getHours();
+  var s = h < 12 ? 'Buenos días' : h < 20 ? 'Buenas tardes' : 'Buenas noches';
+  var nombre = state.boot.config.nombre;
+  return s + (nombre ? ', ' + esc(nombre) : '');
+}
+
+RENDER.hoy = function () {
+  loader(true);
+  rpc('apiDashboard').then(function (d) {
+    loader(false);
+    var f = d.finanzasMes;
+    var hechos = d.habitos.filter(function (h) { return h.hecho; }).length;
+    view(
+      viewHeader(saludo(), fmtDate(d.fecha)) +
+
+      '<form class="flex gap-2 mb-4" onsubmit="return quickCapture(event)">' +
+        '<input name="captura" class="' + INPUT + '" placeholder="📥 Captura rápida al Inbox…" autocomplete="off">' +
+        '<button class="' + BTN + '">＋</button></form>' +
+
+      '<div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">' +
+        statCard('Inbox', d.inbox, 'por procesar', d.inbox > 0 ? 'text-primary-600' : '') +
+        statCard('Hábitos hoy', hechos + '/' + d.habitos.length, 'completados', '') +
+        statCard('Balance mes', fmtMoney(f.balance), '+' + fmtMoney(f.ingresos) + ' · −' + fmtMoney(f.gastos),
+          f.balance >= 0 ? 'text-emerald-600' : 'text-red-600') +
+        statCard('Pendientes', d.tareasPendientes, d.metasActivas + ' metas activas', '') +
+      '</div>' +
+
+      '<div class="grid lg:grid-cols-2 gap-4 items-start">' +
+
+      '<div class="' + CARD + '"><h3 class="' + H3 + '">Hábitos de hoy</h3>' +
+        (d.habitos.length ? d.habitos.map(function (h) {
+          return '<div class="flex items-center gap-3 py-2.5 border-b border-slate-100 last:border-0">' +
+            '<button class="check ' + (h.hecho ? 'on' : '') + '" onclick="toggleHabito(\'' + h.id + '\', this)">✓</button>' +
+            '<div class="font-semibold">' + esc(h.icono || '') + ' ' + esc(h.nombre) + '</div></div>';
+        }).join('') : '<p class="text-sm text-slate-400">Aún no defines hábitos. Créalos en el módulo Hábitos.</p>') +
+      '</div>' +
+
+      '<div class="' + CARD + '"><h3 class="' + H3 + '">Atención inmediata</h3>' +
+        (d.tareasHoy.length ? d.tareasHoy.map(function (t) {
+          return '<div class="flex items-center gap-3 p-2.5 mb-2 rounded-xl border border-slate-200 ring-2 ring-red-500/70 bg-white">' +
+            '<button class="check" onclick="moverTarea(\'' + t.id + '\',\'done\')">✓</button>' +
+            '<div class="flex-1 min-w-0"><div class="font-semibold truncate">' + esc(t.accion) + '</div>' +
+            '<div class="text-xs text-slate-400">vence ' + fmtDate(t.fecha) + '</div></div>' +
+            chipPrioridad(t.prioridad) + '</div>';
+        }).join('') : '<p class="text-sm text-slate-400">Nada urgente para hoy 🎉</p>') +
+        (d.ultimoAnimo ?
+          '<div class="mt-3 pt-3 border-t border-slate-100 text-sm text-slate-500">Último ánimo: ' +
+          '<span class="text-xl align-middle">' + MOODS[d.ultimoAnimo.animo - 1] + '</span> ' +
+          '<span class="text-xs">(' + fmtDate(d.ultimoAnimo.fecha) + ')</span></div>' : '') +
+      '</div></div>'
+    );
   });
 };
 
-function marcarTarea(id) {
-  var t = (state.cache.tareas || []).find(function (x) { return x.id === id; });
-  if (!t) return;
-  t.estado = t.estado === 'hecha' ? 'pendiente' : 'hecha';
-  guardar('tareas', t, t.estado === 'hecha' ? 'Tarea completada' : 'Tarea reabierta');
+function statCard(titulo, valor, sub, colorCls) {
+  return '<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-3.5">' +
+    '<div class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">' + titulo + '</div>' +
+    '<div class="text-xl font-bold mt-0.5 ' + colorCls + '">' + valor + '</div>' +
+    '<div class="text-[11.5px] text-slate-400 truncate">' + sub + '</div></div>';
+}
+
+function quickCapture(e) {
+  e.preventDefault();
+  var input = e.target.captura;
+  var texto = input.value.trim();
+  if (!texto) return false;
+  input.value = '';
+  rpc('apiQuickCapture', texto).then(function () {
+    toast('Capturado en tu Inbox 📥');
+    delete state.cache.tareas;
+    route();
+  });
+  return false;
+}
+
+function toggleHabito(id, btn) {
+  rpc('apiToggleHabito', id).then(function (r) {
+    delete state.cache.habitos;
+    if (btn) btn.classList.toggle('on', r.hecho);
+  });
+}
+
+/* ===================== Tareas (GTD · Kanban) ===================== */
+
+var KANBAN = [
+  { estado: 'inbox', nombre: 'Inbox', ico: '📥' },
+  { estado: 'next',  nombre: 'Next',  ico: '⚡' },
+  { estado: 'done',  nombre: 'Done',  ico: '✅' }
+];
+
+RENDER.tareas = function () {
+  loader(true);
+  Promise.all([cachedList('tareas'), cachedList('proyectos')]).then(function (res) {
+    loader(false);
+    var tareas = res[0];
+    var proyectos = res[1];
+    var nombreProyecto = {};
+    proyectos.forEach(function (p) { nombreProyecto[p.id] = p.titulo; });
+
+    var contextos = [];
+    tareas.forEach(function (t) {
+      if (t.contexto && contextos.indexOf(t.contexto) === -1) contextos.push(t.contexto);
+    });
+
+    var fc = state.filtros.contexto;
+    var fp = state.filtros.proyecto;
+    var visibles = tareas.filter(function (t) {
+      return (!fc || t.contexto === fc) && (!fp || t.proyecto_id === fp);
+    });
+
+    view(
+      viewHeader('Tareas', 'Kanban GTD: captura al Inbox, decide en Next, celebra en Done') +
+
+      '<div class="flex flex-wrap gap-2 mb-4">' +
+        '<select class="' + INPUT + ' !w-auto" onchange="state.filtros.contexto=this.value;route()">' +
+          '<option value="">Todos los contextos</option>' +
+          contextos.map(function (c) {
+            return '<option ' + (fc === c ? 'selected' : '') + ' value="' + esc(c) + '">' + esc(c) + '</option>';
+          }).join('') + '</select>' +
+        '<select class="' + INPUT + ' !w-auto" onchange="state.filtros.proyecto=this.value;route()">' +
+          '<option value="">Todos los proyectos</option>' +
+          proyectos.map(function (p) {
+            return '<option ' + (fp === p.id ? 'selected' : '') + ' value="' + p.id + '">' + esc(p.titulo) + '</option>';
+          }).join('') + '</select></div>' +
+
+      '<div class="grid md:grid-cols-3 gap-3.5 items-start">' +
+      KANBAN.map(function (col) {
+        var cols = visibles.filter(function (t) { return (t.estado || 'inbox') === col.estado; });
+        return '<div class="bg-slate-50 rounded-2xl border border-slate-200 p-3 min-h-[140px]" ' +
+          'ondragover="event.preventDefault();this.classList.add(\'drop-hover\')" ' +
+          'ondragleave="this.classList.remove(\'drop-hover\')" ' +
+          'ondrop="this.classList.remove(\'drop-hover\');dropTarea(event,\'' + col.estado + '\')">' +
+          '<div class="flex items-center justify-between mb-2.5 px-1">' +
+            '<span class="text-xs font-bold uppercase tracking-wide text-slate-500">' + col.ico + ' ' + col.nombre + '</span>' +
+            '<span class="' + CHIP + '">' + cols.length + '</span></div>' +
+          cols.map(function (t) { return tarjetaTarea(t, nombreProyecto); }).join('') +
+        '</div>';
+      }).join('') + '</div>' +
+
+      '<button class="' + FAB + '" onclick="formTarea()">+</button>'
+    );
+  });
+};
+
+function tarjetaTarea(t, nombreProyecto) {
+  var hoy = state.boot.hoy;
+  var atrasada = t.estado !== 'done' && t.fecha && t.fecha <= hoy;
+  var idx = KANBAN.findIndex(function (c) { return c.estado === (t.estado || 'inbox'); });
+  return '<div draggable="true" ondragstart="event.dataTransfer.setData(\'text/plain\',\'' + t.id + '\')" ' +
+    'class="bg-white rounded-xl border border-slate-200 shadow-sm p-3 mb-2 ' +
+    (atrasada ? 'ring-2 ring-red-500' : '') + '">' +
+    '<div class="font-semibold text-sm cursor-pointer ' + (t.estado === 'done' ? 'line-through text-slate-400' : '') + '" ' +
+      'onclick="formTarea(\'' + t.id + '\')">' + esc(t.accion) + '</div>' +
+    '<div class="flex flex-wrap items-center gap-1.5 mt-2">' +
+      (nombreProyecto[t.proyecto_id] ? '<span class="' + CHIP + '">📁 ' + esc(nombreProyecto[t.proyecto_id]) + '</span>' : '') +
+      (t.contexto ? '<span class="' + CHIP + '">' + esc(t.contexto) + '</span>' : '') +
+      chipPrioridad(t.prioridad) +
+      (t.fecha ? '<span class="' + CHIP + (atrasada ? ' !bg-red-100 !text-red-600' : '') + '">' + fmtDate(t.fecha) + '</span>' : '') +
+      '<span class="flex-1"></span>' +
+      (idx > 0 ? '<button class="text-slate-300 hover:text-primary-600 px-1" title="Mover a ' + KANBAN[idx - 1].nombre + '" ' +
+        'onclick="moverTarea(\'' + t.id + '\',\'' + KANBAN[idx - 1].estado + '\')">◀</button>' : '') +
+      (idx < 2 ? '<button class="text-slate-300 hover:text-primary-600 px-1" title="Mover a ' + KANBAN[idx + 1].nombre + '" ' +
+        'onclick="moverTarea(\'' + t.id + '\',\'' + KANBAN[idx + 1].estado + '\')">▶</button>' : '') +
+      trashBtn('tareas', t.id) +
+    '</div></div>';
+}
+
+function dropTarea(ev, estado) {
+  ev.preventDefault();
+  var id = ev.dataTransfer.getData('text/plain');
+  if (id) moverTarea(id, estado);
+}
+
+function moverTarea(id, estado) {
+  loader(true);
+  rpc('apiMoverTarea', id, estado).then(function () {
+    loader(false);
+    delete state.cache.tareas;
+    toast(estado === 'done' ? 'Tarea completada ✅' : 'Movida a ' + estado);
+    route();
+  });
 }
 
 function formTarea(id) {
-  var t = id ? (state.cache.tareas || []).find(function (x) { return x.id === id; }) : {};
-  t = t || {};
-  openModal(id ? 'Editar tarea' : 'Nueva tarea',
-    '<form onsubmit="return submitTarea(event, \'' + (id || '') + '\')">' +
-    '<div class="field"><label>Título</label><input name="titulo" required value="' + esc(t.titulo) + '"></div>' +
-    '<div class="field"><label>Notas</label><textarea name="notas">' + esc(t.notas) + '</textarea></div>' +
-    '<div class="form-row">' +
-      '<div class="field"><label>Prioridad</label><select name="prioridad">' +
+  Promise.all([cachedList('tareas'), cachedList('proyectos')]).then(function (res) {
+    var t = id ? res[0].find(function (x) { return x.id === id; }) || {} : {};
+    var proyectos = res[1];
+    openModal(id ? 'Editar tarea' : 'Nueva tarea',
+      '<form onsubmit="return submitTarea(event, \'' + (id || '') + '\')">' +
+      field('Acción', '<input name="accion" required class="' + INPUT + '" value="' + esc(t.accion) + '" placeholder="Próxima acción concreta…">') +
+      field('Proyecto', '<select name="proyecto_id" class="' + INPUT + '"><option value="">— Sin proyecto —</option>' +
+        proyectos.map(function (p) {
+          return '<option value="' + p.id + '" ' + (t.proyecto_id === p.id ? 'selected' : '') + '>' + esc(p.titulo) + '</option>';
+        }).join('') + '</select>') +
+      '<div class="grid grid-cols-2 gap-2.5">' +
+      field('Contexto (GTD)', '<input name="contexto" class="' + INPUT + '" value="' + esc(t.contexto) + '" placeholder="@casa, @pc, @calle…">') +
+      field('Prioridad', '<select name="prioridad" class="' + INPUT + '">' +
         ['baja', 'media', 'alta'].map(function (p) {
-          return '<option ' + (t.prioridad === p ? 'selected' : '') + '>' + p + '</option>';
-        }).join('') + '</select></div>' +
-      '<div class="field"><label>Fecha límite</label><input type="date" name="fecha_limite" value="' + esc(t.fecha_limite) + '"></div>' +
-    '</div>' + botonesForm() + '</form>');
+          return '<option ' + ((t.prioridad || 'media') === p ? 'selected' : '') + '>' + p + '</option>';
+        }).join('') + '</select>') +
+      field('Estado', '<select name="estado" class="' + INPUT + '">' +
+        KANBAN.map(function (c) {
+          return '<option value="' + c.estado + '" ' + ((t.estado || 'inbox') === c.estado ? 'selected' : '') + '>' + c.nombre + '</option>';
+        }).join('') + '</select>') +
+      field('Fecha límite', '<input type="date" name="fecha" class="' + INPUT + '" value="' + esc(t.fecha) + '">') +
+      '</div>' + botonesForm() + '</form>');
+  });
 }
 
 function submitTarea(e, id) {
@@ -295,74 +433,177 @@ function submitTarea(e, id) {
   var obj = formData(e.target);
   if (id) obj.id = id;
   var prev = id ? (state.cache.tareas || []).find(function (x) { return x.id === id; }) : null;
-  obj.estado = prev ? prev.estado : 'pendiente';
   obj.creado = prev ? prev.creado : state.boot.hoy;
   guardar('tareas', obj);
   return false;
 }
 
-/* ---------- Hábitos ---------- */
-RENDER.habitos = function () {
+/* ===================== Proyectos (PARA) ===================== */
+
+RENDER.proyectos = function () {
   loader(true);
-  Promise.all([rpc('apiList', 'habitos'), rpc('apiList', 'habitos_log')]).then(function (res) {
+  Promise.all([cachedList('proyectos'), cachedList('tareas')]).then(function (res) {
     loader(false);
-    var habitos = res[0].filter(function (h) { return String(h.activo) !== 'false'; });
-    var logs = res[1];
-    state.cache.habitos = res[0];
-    var hoy = state.boot.hoy;
-
-    var semana = [];
-    var d = new Date(hoy + 'T12:00:00');
-    for (var i = 6; i >= 0; i--) {
-      var dd = new Date(d); dd.setDate(d.getDate() - i);
-      semana.push(dd.toISOString().substring(0, 10));
-    }
-    var porHabito = {};
-    logs.forEach(function (l) {
-      (porHabito[l.habito_id] = porHabito[l.habito_id] || {})[l.fecha] = true;
+    var proyectos = res[0];
+    var tareas = res[1];
+    var porProyecto = {};
+    tareas.forEach(function (t) {
+      if (!t.proyecto_id) return;
+      var s = porProyecto[t.proyecto_id] = porProyecto[t.proyecto_id] || { total: 0, done: 0 };
+      s.total++;
+      if (t.estado === 'done') s.done++;
     });
-
     view(
-      '<div class="view-title">Hábitos</div>' +
-      '<div class="view-sub">Marca tu progreso diario; la fila muestra los últimos 7 días</div>' +
-      '<div class="card">' +
-      (habitos.length ? habitos.map(function (h) {
-        var marcas = porHabito[h.id] || {};
-        var cumplidos = semana.filter(function (f) { return marcas[f]; }).length;
-        return '<div class="item"><div class="grow">' +
-          '<div class="title" style="cursor:pointer" onclick="formHabito(\'' + h.id + '\')">' +
-            esc(h.icono || '') + ' ' + esc(h.nombre) +
-            ' <span class="chip">' + cumplidos + '/' + (h.meta_semanal || 7) + ' esta semana</span></div>' +
-          '<div style="display:flex;gap:6px;margin-top:8px">' +
-          semana.map(function (f) {
-            var on = !!marcas[f];
-            return '<button class="check ' + (on ? 'on' : '') + '" title="' + fmtDate(f) + '" ' +
-              'onclick="toggleHabitoFecha(\'' + h.id + '\',\'' + f + '\', this)">✓</button>';
-          }).join('') + '</div></div>' +
-          '<button class="icon-btn" onclick="borrar(\'habitos\',\'' + h.id + '\')">🗑</button></div>';
-      }).join('') : '<div class="empty">Sin hábitos aún. Toca + para crear el primero.</div>') +
-      '</div>' +
-      '<button class="fab" onclick="formHabito()">+</button>'
+      viewHeader('Proyectos', 'Anclados a un Área (PARA) y a un Pilar (PPV)') +
+      '<div class="' + CARD + '">' +
+      (proyectos.length ? proyectos.map(function (p) {
+        var s = porProyecto[p.id] || { total: 0, done: 0 };
+        var pct = s.total ? Math.round(s.done * 100 / s.total) : 0;
+        return '<div class="py-3 border-b border-slate-100 last:border-0">' +
+          '<div class="flex items-center gap-2">' +
+            '<div class="flex-1 font-semibold cursor-pointer" onclick="formProyecto(\'' + p.id + '\')">' + esc(p.titulo) + '</div>' +
+            '<span class="' + CHIP + '">' + esc(p.area || 'sin área') + '</span>' +
+            '<span class="' + CHIP + ' !bg-primary-50 !text-primary-600">' + esc(p.pilar || 'sin pilar') + '</span>' +
+            trashBtn('proyectos', p.id) + '</div>' +
+          '<div class="h-2 bg-slate-100 rounded-full overflow-hidden mt-2.5"><div class="h-full bg-primary-500" style="width:' + pct + '%"></div></div>' +
+          '<div class="text-xs text-slate-400 mt-1">' + s.done + '/' + s.total + ' tareas · ' + esc(p.estado || 'activo') +
+            (p.deadline ? ' · deadline ' + fmtDate(p.deadline) : '') + '</div></div>';
+      }).join('') : '<p class="text-sm text-slate-400">Sin proyectos. Toca + para crear el primero.</p>') +
+      '</div><button class="' + FAB + '" onclick="formProyecto()">+</button>'
     );
   });
 };
 
-function toggleHabitoFecha(id, fecha, btn) {
+function formProyecto(id) {
+  cachedList('proyectos').then(function (proyectos) {
+    var p = id ? proyectos.find(function (x) { return x.id === id; }) || {} : {};
+    openModal(id ? 'Editar proyecto' : 'Nuevo proyecto',
+      '<form onsubmit="return submitProyecto(event, \'' + (id || '') + '\')">' +
+      field('Título', '<input name="titulo" required class="' + INPUT + '" value="' + esc(p.titulo) + '">') +
+      '<div class="grid grid-cols-2 gap-2.5">' +
+      field('Área (PARA)', '<input name="area" class="' + INPUT + '" value="' + esc(p.area) + '" placeholder="Hogar, Trabajo…">') +
+      field('Pilar (PPV)', '<select name="pilar" class="' + INPUT + '"><option value="">—</option>' +
+        state.boot.pilares.map(function (pl) {
+          return '<option ' + (p.pilar === pl ? 'selected' : '') + '>' + esc(pl) + '</option>';
+        }).join('') + '</select>') +
+      field('Estado', '<select name="estado" class="' + INPUT + '">' +
+        ['activo', 'pausado', 'completado', 'archivado'].map(function (s) {
+          return '<option ' + ((p.estado || 'activo') === s ? 'selected' : '') + '>' + s + '</option>';
+        }).join('') + '</select>') +
+      field('Deadline', '<input type="date" name="deadline" class="' + INPUT + '" value="' + esc(p.deadline) + '">') +
+      '</div>' + botonesForm() + '</form>');
+  });
+}
+
+function submitProyecto(e, id) {
+  e.preventDefault();
+  var obj = formData(e.target);
+  if (id) obj.id = id;
+  var prev = id ? (state.cache.proyectos || []).find(function (x) { return x.id === id; }) : null;
+  obj.creado = prev ? prev.creado : state.boot.hoy;
+  guardar('proyectos', obj);
+  return false;
+}
+
+/* ===================== Hábitos (Grid de calor) ===================== */
+
+RENDER.habitos = function () {
+  loader(true);
+  cachedList('habitos').then(function (habitos) {
+    loader(false);
+    var activos = habitos.filter(function (h) { return String(h.activo) !== 'false'; });
+    view(
+      viewHeader('Hábitos', 'Registro de alta velocidad + mapa de consistencia de 365 días') +
+      (activos.length ? activos.map(function (h) {
+        var log = parseLog(h);
+        var hoy = state.boot.hoy;
+        var semana = ultimosDias(7).filter(function (f) { return log[f]; }).length;
+        return '<div class="' + CARD + '">' +
+          '<div class="flex items-center gap-3 mb-3">' +
+            '<button class="check ' + (log[hoy] ? 'on' : '') + '" onclick="toggleHabitoVista(\'' + h.id + '\', this)">✓</button>' +
+            '<div class="flex-1 font-semibold cursor-pointer" onclick="formHabito(\'' + h.id + '\')">' +
+              esc(h.icono || '') + ' ' + esc(h.nombre) + '</div>' +
+            '<span class="' + CHIP + '">' + semana + '/' + (h.meta_semanal || 7) + ' esta semana</span>' +
+            trashBtn('habitos', h.id) + '</div>' +
+          heatmap(h.id, log) +
+        '</div>';
+      }).join('') : '<div class="' + CARD + '"><p class="text-sm text-slate-400">Sin hábitos aún. Toca + para crear el primero.</p></div>') +
+      '<button class="' + FAB + '" onclick="formHabito()">+</button>'
+    );
+    document.querySelectorAll('.heatmap-scroll').forEach(function (el) { el.scrollLeft = el.scrollWidth; });
+  });
+};
+
+function parseLog(h) {
+  try { return JSON.parse(h.log_json || '{}') || {}; } catch (e) { return {}; }
+}
+
+function ultimosDias(n) {
+  var out = [];
+  var d = new Date(state.boot.hoy + 'T12:00:00');
+  for (var i = 0; i < n; i++) {
+    out.push(isoLocal(d));
+    d.setDate(d.getDate() - 1);
+  }
+  return out;
+}
+
+/** Mapa de intensidad de 365 días, estilo GitHub, con toggle por celda. */
+function heatmap(habitoId, log) {
+  var hoy = state.boot.hoy;
+  var end = new Date(hoy + 'T12:00:00');
+  var start = new Date(end);
+  start.setDate(end.getDate() - 364);
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7)); // retrocede al lunes
+  var cols = [];
+  var d = new Date(start);
+  while (d <= end) {
+    var col = [];
+    for (var i = 0; i < 7 && d <= end; i++) {
+      col.push(isoLocal(d));
+      d.setDate(d.getDate() + 1);
+    }
+    cols.push(col);
+  }
+  return '<div class="heatmap-scroll overflow-x-auto pb-1"><div class="flex gap-[3px] w-max">' +
+    cols.map(function (col) {
+      return '<div class="flex flex-col gap-[3px]">' + col.map(function (f) {
+        return '<div class="heat-cell ' + (log[f] ? 'on' : '') + (f === hoy ? ' today' : '') + '" title="' + fmtDate(f) + '" ' +
+          'onclick="toggleHabitoFecha(\'' + habitoId + '\',\'' + f + '\', this)"></div>';
+      }).join('') + '</div>';
+    }).join('') + '</div></div>';
+}
+
+function toggleHabitoVista(id, btn) {
+  rpc('apiToggleHabito', id).then(function (r) {
+    delete state.cache.habitos;
+    route();
+  });
+}
+
+function toggleHabitoFecha(id, fecha, cell) {
   rpc('apiToggleHabito', id, fecha).then(function (r) {
-    btn.classList.toggle('on', r.hecho);
+    delete state.cache.habitos;
+    cell.classList.toggle('on', r.hecho);
   });
 }
 
 function formHabito(id) {
-  var h = id ? (state.cache.habitos || []).find(function (x) { return x.id === id; }) : {};
-  h = h || {};
-  openModal(id ? 'Editar hábito' : 'Nuevo hábito',
-    '<form onsubmit="return submitHabito(event, \'' + (id || '') + '\')">' +
-    '<div class="field"><label>Nombre</label><input name="nombre" required value="' + esc(h.nombre) + '"></div>' +
-    '<div class="form-row">' +
-      '<div class="field"><label>Ícono (emoji)</label><input name="icono" value="' + esc(h.icono) + '" placeholder="💧"></div>' +
-      '<div class="field"><label>Meta semanal (días)</label><input type="number" name="meta_semanal" min="1" max="7" value="' + esc(h.meta_semanal || 7) + '"></div>' +
-    '</div>' + botonesForm() + '</form>');
+  cachedList('habitos').then(function (habitos) {
+    var h = id ? habitos.find(function (x) { return x.id === id; }) || {} : {};
+    openModal(id ? 'Editar hábito' : 'Nuevo hábito',
+      '<form onsubmit="return submitHabito(event, \'' + (id || '') + '\')">' +
+      field('Nombre', '<input name="nombre" required class="' + INPUT + '" value="' + esc(h.nombre) + '">') +
+      '<div class="grid grid-cols-2 gap-2.5">' +
+      field('Ícono (emoji)', '<input name="icono" class="' + INPUT + '" value="' + esc(h.icono) + '" placeholder="💧">') +
+      field('Meta semanal (días)', '<input type="number" name="meta_semanal" min="1" max="7" class="' + INPUT + '" value="' + esc(h.meta_semanal || 7) + '">') +
+      '</div>' +
+      field('Frecuencia', '<select name="frecuencia" class="' + INPUT + '">' +
+        ['diaria', 'semanal'].map(function (fq) {
+          return '<option ' + ((h.frecuencia || 'diaria') === fq ? 'selected' : '') + '>' + fq + '</option>';
+        }).join('') + '</select>') +
+      botonesForm() + '</form>');
+  });
 }
 
 function submitHabito(e, id) {
@@ -371,171 +612,196 @@ function submitHabito(e, id) {
   if (id) obj.id = id;
   var prev = id ? (state.cache.habitos || []).find(function (x) { return x.id === id; }) : null;
   obj.activo = 'true';
+  obj.log_json = prev ? prev.log_json : '{}';
   obj.creado = prev ? prev.creado : state.boot.hoy;
   guardar('habitos', obj);
   return false;
 }
 
-/* ---------- Finanzas ---------- */
-RENDER.finanzas = function () {
-  listView('finanzas', {
-    titulo: 'Finanzas', sub: 'Ingresos y gastos del día a día',
-    vacio: 'Sin movimientos. Toca + para registrar el primero.',
-    nuevo: 'formMovimiento()',
-    sort: function (a, b) { return a.fecha < b.fecha ? 1 : -1; },
-    resumen: function (rows) {
-      var mes = state.boot.hoy.substring(0, 7);
-      var ing = 0, gas = 0;
-      rows.forEach(function (f) {
-        if (!f.fecha || f.fecha.substring(0, 7) !== mes) return;
-        if (f.tipo === 'ingreso') ing += Number(f.monto) || 0; else gas += Number(f.monto) || 0;
-      });
-      return '<div class="grid-2">' +
-        '<div class="card"><h3>Balance del mes</h3><div class="stat ' + (ing - gas >= 0 ? 'pos' : 'neg') + '">' + fmtMoney(ing - gas) + '</div></div>' +
-        '<div class="card"><h3>Ingresos / Gastos</h3><div class="stat"><span class="pos">' + fmtMoney(ing) + '</span> <small>−' + fmtMoney(gas) + ' en gastos</small></div></div>' +
-        '</div>';
-    },
-    item: function (f) {
-      return '<div class="item">' +
-        '<span class="chip ' + esc(f.tipo) + '">' + (f.tipo === 'ingreso' ? '＋' : '−') + '</span>' +
-        '<div class="grow"><div class="title">' + esc(f.categoria || f.descripcion || 'Movimiento') + '</div>' +
-        '<div class="meta">' + esc(f.descripcion) + (f.descripcion ? ' · ' : '') + fmtDate(f.fecha) + '</div></div>' +
-        '<strong class="' + (f.tipo === 'ingreso' ? 'pos' : 'neg') + '">' + fmtMoney(f.monto) + '</strong>' +
-        '<button class="icon-btn" onclick="borrar(\'finanzas\',\'' + f.id + '\')">🗑</button></div>';
-    }
+/* ===================== Vault (Conocimiento · PARA R/A) ===================== */
+
+RENDER.vault = function () {
+  loader(true);
+  Promise.all([cachedList('vault'), cachedList('proyectos')]).then(function (res) {
+    loader(false);
+    view(
+      viewHeader('Vault', 'Bóveda de conocimiento: recursos y archivo, con búsqueda en vivo') +
+      '<input class="' + INPUT + ' mb-4" placeholder="🔍 Buscar por título, tag o contenido…" ' +
+        'value="' + esc(state.vaultQuery) + '" oninput="state.vaultQuery=this.value;pintarVault()">' +
+      '<div id="vault-list" class="grid sm:grid-cols-2 gap-3.5"></div>' +
+      '<button class="' + FAB + '" onclick="formVault()">+</button>'
+    );
+    pintarVault();
   });
 };
 
-function formMovimiento() {
-  openModal('Nuevo movimiento',
-    '<form onsubmit="return submitMovimiento(event)">' +
-    '<div class="form-row">' +
-      '<div class="field"><label>Tipo</label><select name="tipo"><option>gasto</option><option>ingreso</option></select></div>' +
-      '<div class="field"><label>Monto</label><input type="number" step="any" min="0" name="monto" required></div>' +
-    '</div>' +
-    '<div class="field"><label>Categoría</label><input name="categoria" placeholder="Comida, transporte, sueldo…"></div>' +
-    '<div class="field"><label>Descripción</label><input name="descripcion"></div>' +
-    '<div class="field"><label>Fecha</label><input type="date" name="fecha" value="' + state.boot.hoy + '"></div>' +
-    botonesForm() + '</form>');
+function pintarVault() {
+  var q = state.vaultQuery.toLowerCase();
+  var items = (state.cache.vault || []).filter(function (v) {
+    return !q || [v.titulo, v.tags, v.contenido, v.pilar].join(' ').toLowerCase().indexOf(q) !== -1;
+  });
+  var nombreProyecto = {};
+  (state.cache.proyectos || []).forEach(function (p) { nombreProyecto[p.id] = p.titulo; });
+  $('#vault-list').innerHTML = items.length ? items.map(function (v) {
+    var tipoCls = v.tipo === 'archivo' ? 'bg-slate-200 text-slate-500' : 'bg-sky-100 text-sky-600';
+    return '<div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">' +
+      '<div class="flex items-start gap-2">' +
+        '<div class="flex-1 font-semibold cursor-pointer" onclick="formVault(\'' + v.id + '\')">' + esc(v.titulo) + '</div>' +
+        '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ' + tipoCls + '">' + esc(v.tipo || 'recurso') + '</span>' +
+        trashBtn('vault', v.id) + '</div>' +
+      (v.contenido ? '<p class="text-sm text-slate-500 mt-1.5 line-clamp-3">' + esc(v.contenido) + '</p>' : '') +
+      '<div class="flex flex-wrap gap-1.5 mt-2.5">' +
+        String(v.tags || '').split(',').map(function (t) { return t.trim(); }).filter(String).map(function (t) {
+          return '<span class="' + CHIP + '">#' + esc(t) + '</span>';
+        }).join('') +
+        (v.pilar ? '<span class="' + CHIP + ' !bg-primary-50 !text-primary-600">' + esc(v.pilar) + '</span>' : '') +
+        (nombreProyecto[v.proyecto_id] ? '<span class="' + CHIP + '">📁 ' + esc(nombreProyecto[v.proyecto_id]) + '</span>' : '') +
+      '</div>' +
+      (v.link ? '<a class="inline-block mt-2.5 text-sm font-semibold text-primary-600 hover:underline" target="_blank" rel="noopener" href="' + esc(v.link) + '">Abrir enlace ↗</a>' : '') +
+      '</div>';
+  }).join('') : '<p class="text-sm text-slate-400 col-span-full">Nada en la bóveda' + (q ? ' para «' + esc(q) + '»' : '') + '.</p>';
 }
 
-function submitMovimiento(e) {
+function formVault(id) {
+  Promise.all([cachedList('vault'), cachedList('proyectos')]).then(function (res) {
+    var v = id ? res[0].find(function (x) { return x.id === id; }) || {} : {};
+    openModal(id ? 'Editar recurso' : 'Nuevo recurso',
+      '<form onsubmit="return submitVault(event, \'' + (id || '') + '\')">' +
+      field('Título', '<input name="titulo" required class="' + INPUT + '" value="' + esc(v.titulo) + '">') +
+      '<div class="grid grid-cols-2 gap-2.5">' +
+      field('Tipo (PARA)', '<select name="tipo" class="' + INPUT + '">' +
+        ['recurso', 'archivo'].map(function (t) {
+          return '<option ' + ((v.tipo || 'recurso') === t ? 'selected' : '') + '>' + t + '</option>';
+        }).join('') + '</select>') +
+      field('Pilar (PPV)', '<select name="pilar" class="' + INPUT + '"><option value="">—</option>' +
+        state.boot.pilares.map(function (pl) {
+          return '<option ' + (v.pilar === pl ? 'selected' : '') + '>' + esc(pl) + '</option>';
+        }).join('') + '</select>') +
+      '</div>' +
+      field('Tags (separados por coma)', '<input name="tags" class="' + INPUT + '" value="' + esc(v.tags) + '" placeholder="finanzas, lectura…">') +
+      field('Contenido / nota', '<textarea name="contenido" class="' + INPUT + ' min-h-[90px]">' + esc(v.contenido) + '</textarea>') +
+      field('Enlace', '<input type="url" name="link" class="' + INPUT + '" value="' + esc(v.link) + '" placeholder="https://…">') +
+      field('Proyecto vinculado', '<select name="proyecto_id" class="' + INPUT + '"><option value="">—</option>' +
+        res[1].map(function (p) {
+          return '<option value="' + p.id + '" ' + (v.proyecto_id === p.id ? 'selected' : '') + '>' + esc(p.titulo) + '</option>';
+        }).join('') + '</select>') +
+      botonesForm() + '</form>');
+  });
+}
+
+function submitVault(e, id) {
   e.preventDefault();
-  guardar('finanzas', formData(e.target), 'Movimiento registrado');
+  var obj = formData(e.target);
+  if (id) obj.id = id;
+  var prev = id ? (state.cache.vault || []).find(function (x) { return x.id === id; }) : null;
+  obj.creado = prev ? prev.creado : state.boot.hoy;
+  guardar('vault', obj);
   return false;
 }
 
-/* ---------- Salud ---------- */
-RENDER.salud = function () {
-  listView('salud', {
-    titulo: 'Salud', sub: 'Peso, agua, sueño, ejercicio y otros registros',
-    vacio: 'Sin registros de salud aún.',
-    nuevo: 'formSalud()',
-    sort: function (a, b) { return a.fecha < b.fecha ? 1 : -1; },
-    item: function (s) {
-      var icons = { peso: '⚖️', agua: '💧', sueno: '😴', ejercicio: '🏃', otro: '📌' };
-      return '<div class="item"><span style="font-size:20px">' + (icons[s.tipo] || '📌') + '</span>' +
-        '<div class="grow"><div class="title">' + esc(s.tipo) + ': ' + esc(s.valor) + '</div>' +
-        '<div class="meta">' + esc(s.nota) + (s.nota ? ' · ' : '') + fmtDate(s.fecha) + '</div></div>' +
-        '<button class="icon-btn" onclick="borrar(\'salud\',\'' + s.id + '\')">🗑</button></div>';
-    }
+/* ===================== Revisión (Cycles · radiales por pilar) ===================== */
+
+RENDER.revision = function () {
+  loader(true);
+  rpc('apiRevision').then(function (r) {
+    loader(false);
+    view(
+      viewHeader('Revisión semanal', fmtDate(r.desde) + ' → ' + fmtDate(r.hasta)) +
+
+      '<div class="' + CARD + '"><h3 class="' + H3 + '">Cumplimiento por pilar (PPV)</h3>' +
+        '<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">' +
+        radialCard(r.habitos.pct, 'Hábitos', r.habitos.cumplidos + '/' + r.habitos.posibles + ' check-ins', '#10b981') +
+        r.porPilar.map(function (p) {
+          var pct = p.progresoMetas !== null ? p.progresoMetas : p.pctTareas;
+          var sub = p.progresoMetas !== null ? 'metas' : (p.tareasHechas + '/' + p.tareasTotal + ' tareas');
+          return radialCard(pct, p.pilar, sub, '#6366f1');
+        }).join('') +
+        '</div></div>' +
+
+      '<div class="' + CARD + '"><h3 class="' + H3 + '">Cascada de revisión (rollups)</h3>' +
+        (r.rollupActivo
+          ? '<p class="text-sm text-emerald-600 font-semibold mb-2">● Rollup nocturno activo</p>'
+          : '<p class="text-sm text-slate-500 mb-3">El trigger nocturno consolida automáticamente Diario → Semanal → Mensual. Actívalo en Ajustes.</p>') +
+        (r.historial.length ? r.historial.map(function (h) {
+          var d = h.datos;
+          return '<div class="flex items-center gap-2.5 py-2 border-b border-slate-100 last:border-0 text-sm">' +
+            '<span class="' + CHIP + '">' + esc(h.tipo) + '</span>' +
+            '<span class="font-semibold">' + esc(h.periodo) + '</span>' +
+            '<span class="flex-1"></span>' +
+            '<span class="text-slate-500">' +
+              (d.habitosPct !== null && d.habitosPct !== undefined ? '🔁 ' + d.habitosPct + '% · ' : '') +
+              '✅ ' + (d.tareasHechas || 0) +
+              (d.animoPromedio ? ' · 🙂 ' + d.animoPromedio : '') +
+              (d.balance !== undefined ? ' · ' + fmtMoney(d.balance) : '') +
+            '</span></div>';
+        }).join('') : '<p class="text-sm text-slate-400">Aún no hay rollups registrados.</p>') +
+      '</div>'
+    );
   });
 };
 
-function formSalud() {
-  openModal('Nuevo registro de salud',
-    '<form onsubmit="return submitSalud(event)">' +
-    '<div class="form-row">' +
-      '<div class="field"><label>Tipo</label><select name="tipo">' +
-        '<option value="peso">Peso (kg)</option><option value="agua">Agua (vasos)</option>' +
-        '<option value="sueno">Sueño (horas)</option><option value="ejercicio">Ejercicio (min)</option>' +
-        '<option value="otro">Otro</option></select></div>' +
-      '<div class="field"><label>Valor</label><input name="valor" required></div>' +
-    '</div>' +
-    '<div class="field"><label>Nota</label><input name="nota"></div>' +
-    '<div class="field"><label>Fecha</label><input type="date" name="fecha" value="' + state.boot.hoy + '"></div>' +
-    botonesForm() + '</form>');
+function radialCard(pct, titulo, sub, color) {
+  var r = 30;
+  var c = 2 * Math.PI * r;
+  var off = (pct === null || pct === undefined) ? c : c * (1 - Math.min(100, pct) / 100);
+  return '<div class="text-center">' +
+    '<svg viewBox="0 0 72 72" class="w-20 h-20 mx-auto">' +
+      '<circle cx="36" cy="36" r="' + r + '" fill="none" stroke="#e2e8f0" stroke-width="7"/>' +
+      '<circle cx="36" cy="36" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="7" stroke-linecap="round" ' +
+        'stroke-dasharray="' + c + '" stroke-dashoffset="' + off + '" transform="rotate(-90 36 36)"/>' +
+      '<text x="36" y="41" text-anchor="middle" font-size="15" font-weight="700" fill="#1e293b">' +
+        ((pct === null || pct === undefined) ? '—' : pct + '%') + '</text></svg>' +
+    '<div class="text-[12.5px] font-bold mt-1">' + esc(titulo) + '</div>' +
+    '<div class="text-[11px] text-slate-400">' + esc(sub) + '</div></div>';
 }
 
-function submitSalud(e) {
-  e.preventDefault();
-  guardar('salud', formData(e.target), 'Registro guardado');
-  return false;
-}
+/* ===================== Metas (WOOP) ===================== */
 
-/* ---------- Diario ---------- */
-RENDER.diario = function () {
-  listView('diario', {
-    titulo: 'Diario', sub: 'Una entrada por día: cómo te sentiste y qué pasó',
-    vacio: 'Tu diario está vacío. Toca + para escribir hoy.',
-    nuevo: 'formDiario()',
-    sort: function (a, b) { return a.fecha < b.fecha ? 1 : -1; },
-    item: function (d) {
-      var animo = ['😞', '😕', '😐', '🙂', '😄'][Number(d.animo) - 1] || '😐';
-      return '<div class="item"><span style="font-size:22px">' + animo + '</span>' +
-        '<div class="grow"><div class="title">' + fmtDate(d.fecha) + '</div>' +
-        '<div class="meta">' + esc(String(d.texto || '').substring(0, 140)) + '</div></div>' +
-        '<button class="icon-btn" onclick="borrar(\'diario\',\'' + d.id + '\')">🗑</button></div>';
-    }
-  });
-};
-
-function formDiario() {
-  openModal('Entrada de hoy',
-    '<form onsubmit="return submitDiario(event)">' +
-    '<div class="field"><label>¿Cómo te sentiste?</label>' +
-      '<div class="mood-picker" id="mood">' +
-      ['😞', '😕', '😐', '🙂', '😄'].map(function (m, i) {
-        return '<button type="button" data-v="' + (i + 1) + '" onclick="pickMood(this)">' + m + '</button>';
-      }).join('') + '</div><input type="hidden" name="animo" id="animo-input" value="3"></div>' +
-    '<div class="field"><label>¿Qué pasó hoy?</label><textarea name="texto"></textarea></div>' +
-    '<div class="field"><label>Fecha</label><input type="date" name="fecha" value="' + state.boot.hoy + '"></div>' +
-    botonesForm() + '</form>');
-  pickMood(document.querySelector('#mood [data-v="3"]'));
-}
-
-function pickMood(btn) {
-  document.querySelectorAll('#mood button').forEach(function (b) { b.classList.remove('on'); });
-  btn.classList.add('on');
-  $('#animo-input').value = btn.dataset.v;
-}
-
-function submitDiario(e) {
-  e.preventDefault();
-  guardar('diario', formData(e.target), 'Entrada guardada');
-  return false;
-}
-
-/* ---------- Metas ---------- */
 RENDER.metas = function () {
-  listView('metas', {
-    titulo: 'Metas', sub: 'Objetivos por dominio de vida, con progreso',
-    vacio: 'Sin metas definidas. Toca + para crear la primera.',
-    nuevo: 'formMeta()',
-    sort: function (a, b) { return Number(b.progreso || 0) - Number(a.progreso || 0); },
-    item: function (m) {
-      var p = Math.max(0, Math.min(100, Number(m.progreso) || 0));
-      return '<div class="item"><div class="grow" style="cursor:pointer" onclick="formMeta(\'' + m.id + '\')">' +
-        '<div class="title">' + esc(m.titulo) + ' <span class="chip">' + esc(m.dominio || 'general') + '</span></div>' +
-        '<div class="progress"><div style="width:' + p + '%"></div></div>' +
-        '<div class="meta">' + p + '%' + (m.fecha_objetivo ? ' · objetivo ' + fmtDate(m.fecha_objetivo) : '') + '</div></div>' +
-        '<button class="icon-btn" onclick="borrar(\'metas\',\'' + m.id + '\')">🗑</button></div>';
-    }
+  loader(true);
+  cachedList('metas').then(function (metas) {
+    loader(false);
+    view(
+      viewHeader('Metas', 'Objetivos por pilar, con plan de contingencia WOOP (Si… entonces…)') +
+      '<div class="' + CARD + '">' +
+      (metas.length ? metas.slice().sort(function (a, b) { return Number(b.progreso || 0) - Number(a.progreso || 0); })
+        .map(function (m) {
+          var p = Math.max(0, Math.min(100, Number(m.progreso) || 0));
+          return '<div class="py-3 border-b border-slate-100 last:border-0">' +
+            '<div class="flex items-center gap-2">' +
+              '<div class="flex-1 font-semibold cursor-pointer" onclick="formMeta(\'' + m.id + '\')">' + esc(m.titulo) + '</div>' +
+              (m.pilar ? '<span class="' + CHIP + ' !bg-primary-50 !text-primary-600">' + esc(m.pilar) + '</span>' : '') +
+              trashBtn('metas', m.id) + '</div>' +
+            '<div class="h-2 bg-slate-100 rounded-full overflow-hidden mt-2.5"><div class="h-full bg-primary-500" style="width:' + p + '%"></div></div>' +
+            '<div class="text-xs text-slate-400 mt-1">' + p + '%' +
+              (m.fecha_objetivo ? ' · objetivo ' + fmtDate(m.fecha_objetivo) : '') + '</div>' +
+            (m.obstaculo ? '<div class="mt-2 text-[12.5px] bg-amber-50 text-amber-700 rounded-lg px-2.5 py-1.5">' +
+              '⚠ Si <b>' + esc(m.obstaculo) + '</b> → entonces <b>' + esc(m.plan || '…') + '</b></div>' : '') +
+          '</div>';
+        }).join('') : '<p class="text-sm text-slate-400">Sin metas definidas. Toca + para crear la primera.</p>') +
+      '</div><button class="' + FAB + '" onclick="formMeta()">+</button>'
+    );
   });
 };
 
 function formMeta(id) {
-  var m = id ? (state.cache.metas || []).find(function (x) { return x.id === id; }) : {};
-  m = m || {};
-  openModal(id ? 'Editar meta' : 'Nueva meta',
-    '<form onsubmit="return submitMeta(event, \'' + (id || '') + '\')">' +
-    '<div class="field"><label>Título</label><input name="titulo" required value="' + esc(m.titulo) + '"></div>' +
-    '<div class="form-row">' +
-      '<div class="field"><label>Dominio</label><input name="dominio" value="' + esc(m.dominio) + '" placeholder="salud, finanzas, familia…"></div>' +
-      '<div class="field"><label>Progreso (%)</label><input type="number" name="progreso" min="0" max="100" value="' + esc(m.progreso || 0) + '"></div>' +
-    '</div>' +
-    '<div class="field"><label>Fecha objetivo</label><input type="date" name="fecha_objetivo" value="' + esc(m.fecha_objetivo) + '"></div>' +
-    botonesForm() + '</form>');
+  cachedList('metas').then(function (metas) {
+    var m = id ? metas.find(function (x) { return x.id === id; }) || {} : {};
+    openModal(id ? 'Editar meta' : 'Nueva meta',
+      '<form onsubmit="return submitMeta(event, \'' + (id || '') + '\')">' +
+      field('Título (Deseo + Resultado)', '<input name="titulo" required class="' + INPUT + '" value="' + esc(m.titulo) + '">') +
+      '<div class="grid grid-cols-2 gap-2.5">' +
+      field('Pilar (PPV)', '<select name="pilar" class="' + INPUT + '"><option value="">—</option>' +
+        state.boot.pilares.map(function (pl) {
+          return '<option ' + (m.pilar === pl ? 'selected' : '') + '>' + esc(pl) + '</option>';
+        }).join('') + '</select>') +
+      field('Progreso (%)', '<input type="number" name="progreso" min="0" max="100" class="' + INPUT + '" value="' + esc(m.progreso || 0) + '">') +
+      '</div>' +
+      field('Obstáculo (WOOP)', '<input name="obstaculo" class="' + INPUT + '" value="' + esc(m.obstaculo) + '" placeholder="¿Qué podría bloquearte?">') +
+      field('Plan Si-Entonces (WOOP)', '<input name="plan" class="' + INPUT + '" value="' + esc(m.plan) + '" placeholder="Entonces haré…">') +
+      field('Fecha objetivo', '<input type="date" name="fecha_objetivo" class="' + INPUT + '" value="' + esc(m.fecha_objetivo) + '">') +
+      botonesForm() + '</form>');
+  });
 }
 
 function submitMeta(e, id) {
@@ -549,35 +815,205 @@ function submitMeta(e, id) {
   return false;
 }
 
-/* ---------- Ajustes ---------- */
+/* ===================== Finanzas ===================== */
+
+RENDER.finanzas = function () {
+  loader(true);
+  cachedList('finanzas').then(function (rows) {
+    loader(false);
+    var mes = state.boot.hoy.substring(0, 7);
+    var ing = 0, gas = 0;
+    rows.forEach(function (f) {
+      if (!f.fecha || String(f.fecha).substring(0, 7) !== mes) return;
+      if (f.tipo === 'ingreso') ing += Number(f.monto) || 0; else gas += Number(f.monto) || 0;
+    });
+    view(
+      viewHeader('Finanzas', 'Ingresos y gastos del día a día') +
+      '<div class="grid grid-cols-2 gap-3.5 mb-4">' +
+        statCard('Balance del mes', fmtMoney(ing - gas), '', ing - gas >= 0 ? 'text-emerald-600' : 'text-red-600') +
+        statCard('Ingresos / Gastos', fmtMoney(ing), '−' + fmtMoney(gas) + ' en gastos', 'text-emerald-600') +
+      '</div>' +
+      '<div class="' + CARD + '">' +
+      (rows.length ? rows.slice().sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).map(function (f) {
+        var esIngreso = f.tipo === 'ingreso';
+        return '<div class="flex items-center gap-3 py-2.5 border-b border-slate-100 last:border-0">' +
+          '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full ' +
+            (esIngreso ? 'bg-emerald-100 text-emerald-600' : 'bg-red-100 text-red-600') + '">' + (esIngreso ? '＋' : '−') + '</span>' +
+          '<div class="flex-1 min-w-0"><div class="font-semibold truncate">' + esc(f.categoria || f.descripcion || 'Movimiento') + '</div>' +
+          '<div class="text-xs text-slate-400 truncate">' + esc(f.descripcion) + (f.descripcion ? ' · ' : '') + fmtDate(f.fecha) + '</div></div>' +
+          '<strong class="' + (esIngreso ? 'text-emerald-600' : 'text-red-600') + '">' + fmtMoney(f.monto) + '</strong>' +
+          trashBtn('finanzas', f.id) + '</div>';
+      }).join('') : '<p class="text-sm text-slate-400">Sin movimientos. Toca + para registrar el primero.</p>') +
+      '</div><button class="' + FAB + '" onclick="formMovimiento()">+</button>'
+    );
+  });
+};
+
+function formMovimiento() {
+  openModal('Nuevo movimiento',
+    '<form onsubmit="return submitSimple(event, \'finanzas\', \'Movimiento registrado\')">' +
+    '<div class="grid grid-cols-2 gap-2.5">' +
+    field('Tipo', '<select name="tipo" class="' + INPUT + '"><option>gasto</option><option>ingreso</option></select>') +
+    field('Monto', '<input type="number" step="any" min="0" name="monto" required class="' + INPUT + '">') +
+    '</div>' +
+    field('Categoría', '<input name="categoria" class="' + INPUT + '" placeholder="Comida, transporte, sueldo…">') +
+    field('Descripción', '<input name="descripcion" class="' + INPUT + '">') +
+    field('Fecha', '<input type="date" name="fecha" class="' + INPUT + '" value="' + state.boot.hoy + '">') +
+    botonesForm() + '</form>');
+}
+
+function submitSimple(e, module, msg) {
+  e.preventDefault();
+  guardar(module, formData(e.target), msg);
+  return false;
+}
+
+/* ===================== Salud ===================== */
+
+var SALUD_ICONS = { peso: '⚖️', agua: '💧', sueno: '😴', ejercicio: '🏃', otro: '📌' };
+
+RENDER.salud = function () {
+  loader(true);
+  cachedList('salud').then(function (rows) {
+    loader(false);
+    view(
+      viewHeader('Salud', 'Peso, agua, sueño, ejercicio y otros registros') +
+      '<div class="' + CARD + '">' +
+      (rows.length ? rows.slice().sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).map(function (s) {
+        return '<div class="flex items-center gap-3 py-2.5 border-b border-slate-100 last:border-0">' +
+          '<span class="text-xl">' + (SALUD_ICONS[s.tipo] || '📌') + '</span>' +
+          '<div class="flex-1 min-w-0"><div class="font-semibold">' + esc(s.tipo) + ': ' + esc(s.valor) + '</div>' +
+          '<div class="text-xs text-slate-400 truncate">' + esc(s.nota) + (s.nota ? ' · ' : '') + fmtDate(s.fecha) + '</div></div>' +
+          trashBtn('salud', s.id) + '</div>';
+      }).join('') : '<p class="text-sm text-slate-400">Sin registros de salud aún.</p>') +
+      '</div><button class="' + FAB + '" onclick="formSalud()">+</button>'
+    );
+  });
+};
+
+function formSalud() {
+  openModal('Nuevo registro de salud',
+    '<form onsubmit="return submitSimple(event, \'salud\', \'Registro guardado\')">' +
+    '<div class="grid grid-cols-2 gap-2.5">' +
+    field('Tipo', '<select name="tipo" class="' + INPUT + '">' +
+      '<option value="peso">Peso (kg)</option><option value="agua">Agua (vasos)</option>' +
+      '<option value="sueno">Sueño (horas)</option><option value="ejercicio">Ejercicio (min)</option>' +
+      '<option value="otro">Otro</option></select>') +
+    field('Valor', '<input name="valor" required class="' + INPUT + '">') +
+    '</div>' +
+    field('Nota', '<input name="nota" class="' + INPUT + '">') +
+    field('Fecha', '<input type="date" name="fecha" class="' + INPUT + '" value="' + state.boot.hoy + '">') +
+    botonesForm() + '</form>');
+}
+
+/* ===================== Diario ===================== */
+
+RENDER.diario = function () {
+  loader(true);
+  cachedList('diario').then(function (rows) {
+    loader(false);
+    view(
+      viewHeader('Diario', 'Una entrada por día: cómo te sentiste y qué pasó') +
+      '<div class="' + CARD + '">' +
+      (rows.length ? rows.slice().sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).map(function (d) {
+        return '<div class="flex items-start gap-3 py-3 border-b border-slate-100 last:border-0">' +
+          '<span class="text-2xl">' + (MOODS[Number(d.animo) - 1] || '😐') + '</span>' +
+          '<div class="flex-1 min-w-0"><div class="font-semibold">' + fmtDate(d.fecha) + '</div>' +
+          '<p class="text-sm text-slate-500">' + esc(String(d.texto || '').substring(0, 200)) + '</p></div>' +
+          trashBtn('diario', d.id) + '</div>';
+      }).join('') : '<p class="text-sm text-slate-400">Tu diario está vacío. Toca + para escribir hoy.</p>') +
+      '</div><button class="' + FAB + '" onclick="formDiario()">+</button>'
+    );
+  });
+};
+
+function formDiario() {
+  openModal('Entrada de hoy',
+    '<form onsubmit="return submitSimple(event, \'diario\', \'Entrada guardada\')">' +
+    field('¿Cómo te sentiste?',
+      '<div class="flex gap-2" id="mood">' +
+      MOODS.map(function (m, i) {
+        return '<button type="button" data-v="' + (i + 1) + '" onclick="pickMood(this)" ' +
+          'class="flex-1 text-2xl py-2 rounded-xl bg-slate-100 border-2 border-transparent">' + m + '</button>';
+      }).join('') + '</div><input type="hidden" name="animo" id="animo-input" value="3">') +
+    field('¿Qué pasó hoy?', '<textarea name="texto" class="' + INPUT + ' min-h-[100px]"></textarea>') +
+    field('Fecha', '<input type="date" name="fecha" class="' + INPUT + '" value="' + state.boot.hoy + '">') +
+    botonesForm() + '</form>');
+  pickMood(document.querySelector('#mood [data-v="3"]'));
+}
+
+function pickMood(btn) {
+  document.querySelectorAll('#mood button').forEach(function (b) {
+    b.classList.remove('border-primary-500', 'bg-primary-50');
+  });
+  btn.classList.add('border-primary-500', 'bg-primary-50');
+  $('#animo-input').value = btn.dataset.v;
+}
+
+/* ===================== Ajustes ===================== */
+
 RENDER.ajustes = function () {
   var c = state.boot.config;
   view(
-    '<div class="view-title">Ajustes</div>' +
-    '<div class="view-sub">Personaliza tu Life OS</div>' +
-    '<div class="card"><h3>Preferencias</h3>' +
+    viewHeader('Ajustes', 'Personaliza tu Life OS') +
+    '<div class="' + CARD + '"><h3 class="' + H3 + '">Preferencias</h3>' +
       '<form onsubmit="return submitAjustes(event)">' +
-      '<div class="field"><label>Tu nombre</label><input name="nombre" value="' + esc(c.nombre) + '" placeholder="¿Cómo quieres que te salude?"></div>' +
-      '<div class="field"><label>Símbolo de moneda</label><input name="moneda" value="' + esc(c.moneda || '$') + '"></div>' +
-      '<button class="btn block" type="submit">Guardar</button></form></div>' +
-    '<div class="card"><h3>Datos</h3>' +
-      '<p class="view-sub" style="margin-bottom:12px">Todos tus datos viven en una hoja de cálculo de tu Google Drive.</p>' +
-      '<button class="btn ghost block" onclick="abrirDb()">Abrir base de datos (Google Sheets)</button></div>' +
-    '<div class="card"><h3>Sesión</h3><p class="view-sub">' + esc(state.boot.usuario) + '</p></div>'
+      field('Tu nombre', '<input name="nombre" class="' + INPUT + '" value="' + esc(c.nombre) + '" placeholder="¿Cómo quieres que te salude?">') +
+      field('Símbolo de moneda', '<input name="moneda" class="' + INPUT + '" value="' + esc(c.moneda || '$') + '">') +
+      field('Pilares PPV (separados por coma)', '<input name="pilares" class="' + INPUT + '" value="' + esc(state.boot.pilares.join(', ')) + '">') +
+      '<button class="' + BTN + ' w-full" type="submit">Guardar</button></form></div>' +
+
+    '<div class="' + CARD + '"><h3 class="' + H3 + '">Cascada de revisión</h3>' +
+      '<p class="text-sm text-slate-500 mb-3">Un trigger nocturno (23:00) consolida tu rendimiento: Diario → Semanal → Mensual.</p>' +
+      '<div id="rollup-zone"><div class="text-sm text-slate-400">Consultando estado…</div></div></div>' +
+
+    '<div class="' + CARD + '"><h3 class="' + H3 + '">Datos</h3>' +
+      '<p class="text-sm text-slate-500 mb-3">Todos tus datos viven en una hoja de cálculo de tu Google Drive.</p>' +
+      '<button class="' + BTN_GHOST + ' w-full" onclick="abrirDb()">Abrir base de datos (Google Sheets)</button></div>' +
+
+    '<div class="' + CARD + '"><h3 class="' + H3 + '">Sesión</h3>' +
+      '<p class="text-sm text-slate-400">' + esc(state.boot.usuario) + '</p></div>'
   );
+  rpc('apiRollupEstado').then(pintarRollup);
 };
+
+function pintarRollup(r) {
+  var zone = $('#rollup-zone');
+  if (!zone) return;
+  zone.innerHTML = r.instalado
+    ? '<p class="text-sm text-emerald-600 font-semibold mb-2">● Rollup nocturno activo</p>' +
+      '<button class="' + BTN_GHOST + ' w-full" onclick="toggleRollup(false)">Desactivar</button>'
+    : '<button class="' + BTN + ' w-full" onclick="toggleRollup(true)">Activar rollup nocturno</button>';
+}
+
+function toggleRollup(on) {
+  loader(true);
+  rpc(on ? 'apiInstalarRollups' : 'apiDesinstalarRollups').then(function (r) {
+    loader(false);
+    toast(on ? 'Rollup nocturno activado' : 'Rollup desactivado');
+    pintarRollup(r);
+  });
+}
 
 function submitAjustes(e) {
   e.preventDefault();
   var obj = formData(e.target);
   loader(true);
-  Promise.all(Object.keys(obj).map(function (k) { return rpc('apiSetConfig', k, obj[k]); }))
-    .then(function (results) {
-      state.boot.config = results[results.length - 1];
-      loader(false);
-      toast('Preferencias guardadas');
-      route();
-    });
+  var claves = Object.keys(obj);
+  var cadena = Promise.resolve();
+  claves.forEach(function (k) {
+    cadena = cadena.then(function () { return rpc('apiSetConfig', k, obj[k]); });
+  });
+  cadena.then(function () {
+    return rpc('apiGetConfig');
+  }).then(function (config) {
+    state.boot.config = config;
+    state.boot.pilares = (config.pilares || state.boot.pilares.join(',')).split(',')
+      .map(function (p) { return p.trim(); }).filter(String);
+    loader(false);
+    toast('Preferencias guardadas');
+    route();
+  });
   return false;
 }
 
@@ -595,7 +1031,6 @@ renderNav();
 rpc('apiBootstrap').then(function (boot) {
   state.boot = boot;
   $('#sidebar-user').textContent = boot.usuario;
-  $('#loader').classList.remove('overlay');
   $('#loader').classList.add('hidden');
   route();
 });

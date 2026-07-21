@@ -2,35 +2,51 @@
 <html lang="es">
 <head>
   <base target="_top">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            primary: {
+              50: '#eef2ff', 100: '#e0e7ff', 500: '#6366f1',
+              600: '#4f46e5', 700: '#4338ca'
+            }
+          }
+        }
+      }
+    };
+  </script>
   <?!= include('styles') ?>
 </head>
-<body>
-  <div id="app">
-    <aside id="sidebar">
-      <div class="brand">
-        <span class="brand-dot"></span>
-        <span>Life OS</span>
+<body class="bg-slate-100 text-slate-800 antialiased">
+  <div id="app" class="flex min-h-screen">
+    <aside id="sidebar" class="hidden lg:flex w-60 shrink-0 flex-col bg-white border-r border-slate-200 px-3 py-5 sticky top-0 h-screen overflow-y-auto">
+      <div class="flex items-center gap-2.5 px-2.5 pb-5 text-lg font-bold">
+        <span class="w-3 h-3 rounded-full bg-gradient-to-br from-primary-500 to-fuchsia-500"></span>
+        <span>Life OS <span class="text-xs font-medium text-slate-400">v1.0</span></span>
       </div>
-      <nav id="nav-desktop"></nav>
-      <div class="sidebar-foot" id="sidebar-user"></div>
+      <nav id="nav-desktop" class="flex flex-col gap-0.5"></nav>
+      <div id="sidebar-user" class="mt-auto px-2.5 pt-3 text-xs text-slate-400 truncate"></div>
     </aside>
 
-    <main id="main">
-      <div id="view" class="view"></div>
+    <main class="flex-1 min-w-0">
+      <div id="view" class="max-w-5xl mx-auto px-4 pt-5 pb-28 lg:pb-10"></div>
     </main>
 
-    <nav id="nav-mobile"></nav>
+    <nav id="nav-mobile" class="lg:hidden fixed bottom-0 inset-x-0 z-40 flex bg-white border-t border-slate-200 nav-safe"></nav>
   </div>
 
-  <div id="modal-backdrop" class="hidden">
-    <div id="modal" role="dialog" aria-modal="true">
-      <div id="modal-title" class="modal-title"></div>
+  <div id="modal-backdrop" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-end sm:items-center justify-center">
+    <div id="modal" role="dialog" aria-modal="true"
+         class="bg-white w-full max-w-md rounded-t-2xl sm:rounded-2xl p-5 max-h-[88vh] overflow-y-auto modal-safe">
+      <div id="modal-title" class="text-lg font-bold mb-4"></div>
       <div id="modal-body"></div>
     </div>
   </div>
 
-  <div id="toast" class="hidden"></div>
-  <div id="loader"><div class="spinner"></div></div>
+  <div id="toast" class="hidden fixed left-1/2 -translate-x-1/2 bottom-24 lg:bottom-8 z-[60] bg-slate-900 text-white text-sm px-5 py-2.5 rounded-full shadow-lg"></div>
+  <div id="loader" class="fixed inset-0 z-[70] bg-slate-100 flex items-center justify-center"><div class="spinner"></div></div>
 
   <?!= include('app') ?>
 </body>
