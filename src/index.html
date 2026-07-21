@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <base target="_top">
+  <?!= include('styles') ?>
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>Life OS</span>
+      </div>
+      <nav id="nav-desktop"></nav>
+      <div class="sidebar-foot" id="sidebar-user"></div>
+    </aside>
+
+    <main id="main">
+      <div id="view" class="view"></div>
+    </main>
+
+    <nav id="nav-mobile"></nav>
+  </div>
+
+  <div id="modal-backdrop" class="hidden">
+    <div id="modal" role="dialog" aria-modal="true">
+      <div id="modal-title" class="modal-title"></div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+  <div id="loader"><div class="spinner"></div></div>
+
+  <?!= include('app') ?>
+</body>
+</html>

@@ -1,0 +1,602 @@
+<script>
+/* ===================== Infraestructura de cliente ===================== */
+
+var state = { boot: null, cache: {} };
+
+function rpc(fn) {
+  var args = Array.prototype.slice.call(arguments, 1);
+  return new Promise(function (resolve, reject) {
+    var runner = google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(function (err) {
+        toast('Error: ' + (err && err.message ? err.message : err));
+        reject(err);
+      });
+    runner[fn].apply(runner, args);
+  });
+}
+
+function $(sel) { return document.querySelector(sel); }
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function toast(msg) {
+  var el = $('#toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(el._t);
+  el._t = setTimeout(function () { el.classList.add('hidden'); }, 2600);
+}
+
+function loader(on) {
+  var el = $('#loader');
+  el.classList.add('overlay');
+  el.classList.toggle('hidden', !on);
+}
+
+function openModal(title, bodyHtml) {
+  $('#modal-title').textContent = title;
+  $('#modal-body').innerHTML = bodyHtml;
+  $('#modal-backdrop').classList.remove('hidden');
+}
+function closeModal() { $('#modal-backdrop').classList.add('hidden'); }
+document.addEventListener('click', function (e) {
+  if (e.target.id === 'modal-backdrop') closeModal();
+});
+
+function formData(formEl) {
+  var obj = {};
+  new FormData(formEl).forEach(function (v, k) { obj[k] = v; });
+  return obj;
+}
+
+function fmtMoney(n) {
+  var moneda = (state.boot && state.boot.config.moneda) || '$';
+  return moneda + Number(n || 0).toLocaleString('es-CL');
+}
+
+function fmtDate(iso) {
+  if (!iso) return '';
+  var p = iso.split('-');
+  return p[2] + '/' + p[1] + '/' + p[0];
+}
+
+/* ===================== Navegación ===================== */
+
+var VIEWS = [
+  { id: 'hoy',      nombre: 'Hoy',      ico: '☀️', mobile: true },
+  { id: 'habitos',  nombre: 'Hábitos',  ico: '🔁', mobile: true },
+  { id: 'tareas',   nombre: 'Tareas',   ico: '✅', mobile: true },
+  { id: 'finanzas', nombre: 'Finanzas', ico: '💰', mobile: true },
+  { id: 'salud',    nombre: 'Salud',    ico: '❤️' },
+  { id: 'diario',   nombre: 'Diario',   ico: '📓' },
+  { id: 'metas',    nombre: 'Metas',    ico: '🎯' },
+  { id: 'ajustes',  nombre: 'Ajustes',  ico: '⚙️' }
+];
+
+function renderNav() {
+  $('#nav-desktop').innerHTML = VIEWS.map(function (v) {
+    return '<a href="#' + v.id + '" data-view="' + v.id + '"><span>' + v.ico + '</span>' + v.nombre + '</a>';
+  }).join('');
+
+  var mobiles = VIEWS.filter(function (v) { return v.mobile; });
+  $('#nav-mobile').innerHTML = mobiles.map(function (v) {
+    return '<a href="#' + v.id + '" data-view="' + v.id + '"><span class="ico">' + v.ico + '</span>' + v.nombre + '</a>';
+  }).join('') +
+  '<a href="javascript:void(0)" onclick="openMore()" data-view="mas"><span class="ico">☰</span>Más</a>';
+}
+
+function openMore() {
+  var extras = VIEWS.filter(function (v) { return !v.mobile; });
+  openModal('Más módulos', extras.map(function (v) {
+    return '<div class="item" style="cursor:pointer" onclick="closeModal();location.hash=\'' + v.id + '\'">' +
+      '<span style="font-size:22px">' + v.ico + '</span><div class="grow title">' + v.nombre + '</div>›</div>';
+  }).join(''));
+}
+
+function setActive(viewId) {
+  document.querySelectorAll('[data-view]').forEach(function (a) {
+    a.classList.toggle('active', a.dataset.view === viewId);
+  });
+}
+
+window.addEventListener('hashchange', route);
+
+function route() {
+  var id = (location.hash || '#hoy').substring(1);
+  if (!VIEWS.some(function (v) { return v.id === id; })) id = 'hoy';
+  setActive(id);
+  closeModal();
+  RENDER[id]();
+}
+
+/* ===================== Vistas ===================== */
+
+var RENDER = {};
+
+function view(html) { $('#view').innerHTML = html; }
+
+function saludo() {
+  var h = new Date().getHours();
+  var s = h < 12 ? 'Buenos días' : h < 20 ? 'Buenas tardes' : 'Buenas noches';
+  var nombre = state.boot.config.nombre;
+  return s + (nombre ? ', ' + esc(nombre) : '');
+}
+
+/* ---------- Hoy ---------- */
+RENDER.hoy = function () {
+  loader(true);
+  rpc('apiDashboard').then(function (d) {
+    loader(false);
+    state.dashboard = d;
+    var f = d.finanzasMes;
+    var habitosHechos = d.habitos.filter(function (h) { return h.hecho; }).length;
+    view(
+      '<div class="view-title">' + saludo() + '</div>' +
+      '<div class="view-sub">' + fmtDate(d.fecha) + '</div>' +
+
+      '<div class="grid-2">' +
+        '<div class="card"><h3>Balance del mes</h3>' +
+          '<div class="stat ' + (f.balance >= 0 ? 'pos' : 'neg') + '">' + fmtMoney(f.balance) +
+          '<small>+' + fmtMoney(f.ingresos) + ' / −' + fmtMoney(f.gastos) + '</small></div></div>' +
+        '<div class="card"><h3>Hábitos de hoy</h3>' +
+          '<div class="stat">' + habitosHechos + ' / ' + d.habitos.length +
+          '<small>' + d.tareasPendientes + ' tareas pendientes · ' + d.metasActivas + ' metas activas</small></div></div>' +
+      '</div>' +
+
+      '<div class="card"><h3>Hábitos</h3>' +
+        (d.habitos.length ? d.habitos.map(function (h) {
+          return '<div class="item">' +
+            '<button class="check ' + (h.hecho ? 'on' : '') + '" onclick="toggleHabito(\'' + h.id + '\', this)">✓</button>' +
+            '<div class="grow title">' + esc(h.icono || '') + ' ' + esc(h.nombre) + '</div></div>';
+        }).join('') : '<div class="empty">Aún no defines hábitos. Créalos en el módulo Hábitos.</div>') +
+      '</div>' +
+
+      '<div class="card"><h3>Tareas para hoy</h3>' +
+        (d.tareasHoy.length ? d.tareasHoy.map(function (t) {
+          return '<div class="item">' +
+            '<button class="check" onclick="completarTarea(\'' + t.id + '\')">✓</button>' +
+            '<div class="grow"><div class="title">' + esc(t.titulo) + '</div>' +
+            '<div class="meta">vence ' + fmtDate(t.fecha_limite) + '</div></div>' +
+            '<span class="chip ' + esc(t.prioridad) + '">' + esc(t.prioridad || 'normal') + '</span></div>';
+        }).join('') : '<div class="empty">Nada urgente para hoy 🎉</div>') +
+      '</div>' +
+
+      (d.ultimoAnimo ?
+        '<div class="card"><h3>Último ánimo</h3><div class="stat">' +
+        ['😞', '😕', '😐', '🙂', '😄'][d.ultimoAnimo.animo - 1] +
+        '<small>' + fmtDate(d.ultimoAnimo.fecha) + '</small></div></div>' : '')
+    );
+  });
+};
+
+function toggleHabito(id, btn) {
+  rpc('apiToggleHabito', id).then(function (r) {
+    if (btn) btn.classList.toggle('on', r.hecho);
+    else route();
+  });
+}
+
+function completarTarea(id) {
+  loader(true);
+  rpc('apiList', 'tareas').then(function (tareas) {
+    var t = tareas.find(function (x) { return x.id === id; });
+    if (!t) { loader(false); return; }
+    t.estado = 'hecha';
+    rpc('apiSave', 'tareas', t).then(function () {
+      loader(false);
+      toast('Tarea completada');
+      delete state.cache.tareas;
+      route();
+    });
+  });
+}
+
+/* ---------- Genérico: lista + formulario ---------- */
+
+function listView(module, opts) {
+  loader(true);
+  rpc('apiList', module).then(function (rows) {
+    loader(false);
+    state.cache[module] = rows;
+    var sorted = opts.sort ? rows.slice().sort(opts.sort) : rows;
+    view(
+      '<div class="view-title">' + opts.titulo + '</div>' +
+      '<div class="view-sub">' + opts.sub + '</div>' +
+      (opts.resumen ? opts.resumen(rows) : '') +
+      '<div class="card">' +
+        (sorted.length ? sorted.map(opts.item).join('') : '<div class="empty">' + opts.vacio + '</div>') +
+      '</div>' +
+      '<button class="fab" onclick="' + opts.nuevo + '">+</button>'
+    );
+  });
+}
+
+function guardar(module, obj, msg) {
+  loader(true);
+  return rpc('apiSave', module, obj).then(function () {
+    loader(false);
+    closeModal();
+    toast(msg || 'Guardado');
+    delete state.cache[module];
+    route();
+  });
+}
+
+function borrar(module, id) {
+  if (!confirm('¿Eliminar este registro?')) return;
+  loader(true);
+  rpc('apiDelete', module, id).then(function () {
+    loader(false);
+    toast('Eliminado');
+    delete state.cache[module];
+    route();
+  });
+}
+
+function botonesForm(cancelExtra) {
+  return '<div class="form-actions">' +
+    '<button type="button" class="btn ghost" onclick="closeModal()">Cancelar</button>' +
+    '<button type="submit" class="btn">Guardar</button></div>';
+}
+
+/* ---------- Tareas ---------- */
+RENDER.tareas = function () {
+  listView('tareas', {
+    titulo: 'Tareas', sub: 'Tus pendientes, con prioridad y fecha límite',
+    vacio: 'Sin tareas. Toca + para crear la primera.',
+    nuevo: 'formTarea()',
+    sort: function (a, b) {
+      if ((a.estado === 'hecha') !== (b.estado === 'hecha')) return a.estado === 'hecha' ? 1 : -1;
+      return (a.fecha_limite || '9999') < (b.fecha_limite || '9999') ? -1 : 1;
+    },
+    item: function (t) {
+      var done = t.estado === 'hecha';
+      return '<div class="item ' + (done ? 'done' : '') + '">' +
+        '<button class="check ' + (done ? 'on' : '') + '" onclick="marcarTarea(\'' + t.id + '\')">✓</button>' +
+        '<div class="grow" style="cursor:pointer" onclick="formTarea(\'' + t.id + '\')">' +
+          '<div class="title">' + esc(t.titulo) + '</div>' +
+          '<div class="meta">' + (t.fecha_limite ? 'vence ' + fmtDate(t.fecha_limite) : 'sin fecha') + '</div></div>' +
+        '<span class="chip ' + esc(t.prioridad) + '">' + esc(t.prioridad || 'normal') + '</span>' +
+        '<button class="icon-btn" onclick="borrar(\'tareas\',\'' + t.id + '\')">🗑</button></div>';
+    }
+  });
+};
+
+function marcarTarea(id) {
+  var t = (state.cache.tareas || []).find(function (x) { return x.id === id; });
+  if (!t) return;
+  t.estado = t.estado === 'hecha' ? 'pendiente' : 'hecha';
+  guardar('tareas', t, t.estado === 'hecha' ? 'Tarea completada' : 'Tarea reabierta');
+}
+
+function formTarea(id) {
+  var t = id ? (state.cache.tareas || []).find(function (x) { return x.id === id; }) : {};
+  t = t || {};
+  openModal(id ? 'Editar tarea' : 'Nueva tarea',
+    '<form onsubmit="return submitTarea(event, \'' + (id || '') + '\')">' +
+    '<div class="field"><label>Título</label><input name="titulo" required value="' + esc(t.titulo) + '"></div>' +
+    '<div class="field"><label>Notas</label><textarea name="notas">' + esc(t.notas) + '</textarea></div>' +
+    '<div class="form-row">' +
+      '<div class="field"><label>Prioridad</label><select name="prioridad">' +
+        ['baja', 'media', 'alta'].map(function (p) {
+          return '<option ' + (t.prioridad === p ? 'selected' : '') + '>' + p + '</option>';
+        }).join('') + '</select></div>' +
+      '<div class="field"><label>Fecha límite</label><input type="date" name="fecha_limite" value="' + esc(t.fecha_limite) + '"></div>' +
+    '</div>' + botonesForm() + '</form>');
+}
+
+function submitTarea(e, id) {
+  e.preventDefault();
+  var obj = formData(e.target);
+  if (id) obj.id = id;
+  var prev = id ? (state.cache.tareas || []).find(function (x) { return x.id === id; }) : null;
+  obj.estado = prev ? prev.estado : 'pendiente';
+  obj.creado = prev ? prev.creado : state.boot.hoy;
+  guardar('tareas', obj);
+  return false;
+}
+
+/* ---------- Hábitos ---------- */
+RENDER.habitos = function () {
+  loader(true);
+  Promise.all([rpc('apiList', 'habitos'), rpc('apiList', 'habitos_log')]).then(function (res) {
+    loader(false);
+    var habitos = res[0].filter(function (h) { return String(h.activo) !== 'false'; });
+    var logs = res[1];
+    state.cache.habitos = res[0];
+    var hoy = state.boot.hoy;
+
+    var semana = [];
+    var d = new Date(hoy + 'T12:00:00');
+    for (var i = 6; i >= 0; i--) {
+      var dd = new Date(d); dd.setDate(d.getDate() - i);
+      semana.push(dd.toISOString().substring(0, 10));
+    }
+    var porHabito = {};
+    logs.forEach(function (l) {
+      (porHabito[l.habito_id] = porHabito[l.habito_id] || {})[l.fecha] = true;
+    });
+
+    view(
+      '<div class="view-title">Hábitos</div>' +
+      '<div class="view-sub">Marca tu progreso diario; la fila muestra los últimos 7 días</div>' +
+      '<div class="card">' +
+      (habitos.length ? habitos.map(function (h) {
+        var marcas = porHabito[h.id] || {};
+        var cumplidos = semana.filter(function (f) { return marcas[f]; }).length;
+        return '<div class="item"><div class="grow">' +
+          '<div class="title" style="cursor:pointer" onclick="formHabito(\'' + h.id + '\')">' +
+            esc(h.icono || '') + ' ' + esc(h.nombre) +
+            ' <span class="chip">' + cumplidos + '/' + (h.meta_semanal || 7) + ' esta semana</span></div>' +
+          '<div style="display:flex;gap:6px;margin-top:8px">' +
+          semana.map(function (f) {
+            var on = !!marcas[f];
+            return '<button class="check ' + (on ? 'on' : '') + '" title="' + fmtDate(f) + '" ' +
+              'onclick="toggleHabitoFecha(\'' + h.id + '\',\'' + f + '\', this)">✓</button>';
+          }).join('') + '</div></div>' +
+          '<button class="icon-btn" onclick="borrar(\'habitos\',\'' + h.id + '\')">🗑</button></div>';
+      }).join('') : '<div class="empty">Sin hábitos aún. Toca + para crear el primero.</div>') +
+      '</div>' +
+      '<button class="fab" onclick="formHabito()">+</button>'
+    );
+  });
+};
+
+function toggleHabitoFecha(id, fecha, btn) {
+  rpc('apiToggleHabito', id, fecha).then(function (r) {
+    btn.classList.toggle('on', r.hecho);
+  });
+}
+
+function formHabito(id) {
+  var h = id ? (state.cache.habitos || []).find(function (x) { return x.id === id; }) : {};
+  h = h || {};
+  openModal(id ? 'Editar hábito' : 'Nuevo hábito',
+    '<form onsubmit="return submitHabito(event, \'' + (id || '') + '\')">' +
+    '<div class="field"><label>Nombre</label><input name="nombre" required value="' + esc(h.nombre) + '"></div>' +
+    '<div class="form-row">' +
+      '<div class="field"><label>Ícono (emoji)</label><input name="icono" value="' + esc(h.icono) + '" placeholder="💧"></div>' +
+      '<div class="field"><label>Meta semanal (días)</label><input type="number" name="meta_semanal" min="1" max="7" value="' + esc(h.meta_semanal || 7) + '"></div>' +
+    '</div>' + botonesForm() + '</form>');
+}
+
+function submitHabito(e, id) {
+  e.preventDefault();
+  var obj = formData(e.target);
+  if (id) obj.id = id;
+  var prev = id ? (state.cache.habitos || []).find(function (x) { return x.id === id; }) : null;
+  obj.activo = 'true';
+  obj.creado = prev ? prev.creado : state.boot.hoy;
+  guardar('habitos', obj);
+  return false;
+}
+
+/* ---------- Finanzas ---------- */
+RENDER.finanzas = function () {
+  listView('finanzas', {
+    titulo: 'Finanzas', sub: 'Ingresos y gastos del día a día',
+    vacio: 'Sin movimientos. Toca + para registrar el primero.',
+    nuevo: 'formMovimiento()',
+    sort: function (a, b) { return a.fecha < b.fecha ? 1 : -1; },
+    resumen: function (rows) {
+      var mes = state.boot.hoy.substring(0, 7);
+      var ing = 0, gas = 0;
+      rows.forEach(function (f) {
+        if (!f.fecha || f.fecha.substring(0, 7) !== mes) return;
+        if (f.tipo === 'ingreso') ing += Number(f.monto) || 0; else gas += Number(f.monto) || 0;
+      });
+      return '<div class="grid-2">' +
+        '<div class="card"><h3>Balance del mes</h3><div class="stat ' + (ing - gas >= 0 ? 'pos' : 'neg') + '">' + fmtMoney(ing - gas) + '</div></div>' +
+        '<div class="card"><h3>Ingresos / Gastos</h3><div class="stat"><span class="pos">' + fmtMoney(ing) + '</span> <small>−' + fmtMoney(gas) + ' en gastos</small></div></div>' +
+        '</div>';
+    },
+    item: function (f) {
+      return '<div class="item">' +
+        '<span class="chip ' + esc(f.tipo) + '">' + (f.tipo === 'ingreso' ? '＋' : '−') + '</span>' +
+        '<div class="grow"><div class="title">' + esc(f.categoria || f.descripcion || 'Movimiento') + '</div>' +
+        '<div class="meta">' + esc(f.descripcion) + (f.descripcion ? ' · ' : '') + fmtDate(f.fecha) + '</div></div>' +
+        '<strong class="' + (f.tipo === 'ingreso' ? 'pos' : 'neg') + '">' + fmtMoney(f.monto) + '</strong>' +
+        '<button class="icon-btn" onclick="borrar(\'finanzas\',\'' + f.id + '\')">🗑</button></div>';
+    }
+  });
+};
+
+function formMovimiento() {
+  openModal('Nuevo movimiento',
+    '<form onsubmit="return submitMovimiento(event)">' +
+    '<div class="form-row">' +
+      '<div class="field"><label>Tipo</label><select name="tipo"><option>gasto</option><option>ingreso</option></select></div>' +
+      '<div class="field"><label>Monto</label><input type="number" step="any" min="0" name="monto" required></div>' +
+    '</div>' +
+    '<div class="field"><label>Categoría</label><input name="categoria" placeholder="Comida, transporte, sueldo…"></div>' +
+    '<div class="field"><label>Descripción</label><input name="descripcion"></div>' +
+    '<div class="field"><label>Fecha</label><input type="date" name="fecha" value="' + state.boot.hoy + '"></div>' +
+    botonesForm() + '</form>');
+}
+
+function submitMovimiento(e) {
+  e.preventDefault();
+  guardar('finanzas', formData(e.target), 'Movimiento registrado');
+  return false;
+}
+
+/* ---------- Salud ---------- */
+RENDER.salud = function () {
+  listView('salud', {
+    titulo: 'Salud', sub: 'Peso, agua, sueño, ejercicio y otros registros',
+    vacio: 'Sin registros de salud aún.',
+    nuevo: 'formSalud()',
+    sort: function (a, b) { return a.fecha < b.fecha ? 1 : -1; },
+    item: function (s) {
+      var icons = { peso: '⚖️', agua: '💧', sueno: '😴', ejercicio: '🏃', otro: '📌' };
+      return '<div class="item"><span style="font-size:20px">' + (icons[s.tipo] || '📌') + '</span>' +
+        '<div class="grow"><div class="title">' + esc(s.tipo) + ': ' + esc(s.valor) + '</div>' +
+        '<div class="meta">' + esc(s.nota) + (s.nota ? ' · ' : '') + fmtDate(s.fecha) + '</div></div>' +
+        '<button class="icon-btn" onclick="borrar(\'salud\',\'' + s.id + '\')">🗑</button></div>';
+    }
+  });
+};
+
+function formSalud() {
+  openModal('Nuevo registro de salud',
+    '<form onsubmit="return submitSalud(event)">' +
+    '<div class="form-row">' +
+      '<div class="field"><label>Tipo</label><select name="tipo">' +
+        '<option value="peso">Peso (kg)</option><option value="agua">Agua (vasos)</option>' +
+        '<option value="sueno">Sueño (horas)</option><option value="ejercicio">Ejercicio (min)</option>' +
+        '<option value="otro">Otro</option></select></div>' +
+      '<div class="field"><label>Valor</label><input name="valor" required></div>' +
+    '</div>' +
+    '<div class="field"><label>Nota</label><input name="nota"></div>' +
+    '<div class="field"><label>Fecha</label><input type="date" name="fecha" value="' + state.boot.hoy + '"></div>' +
+    botonesForm() + '</form>');
+}
+
+function submitSalud(e) {
+  e.preventDefault();
+  guardar('salud', formData(e.target), 'Registro guardado');
+  return false;
+}
+
+/* ---------- Diario ---------- */
+RENDER.diario = function () {
+  listView('diario', {
+    titulo: 'Diario', sub: 'Una entrada por día: cómo te sentiste y qué pasó',
+    vacio: 'Tu diario está vacío. Toca + para escribir hoy.',
+    nuevo: 'formDiario()',
+    sort: function (a, b) { return a.fecha < b.fecha ? 1 : -1; },
+    item: function (d) {
+      var animo = ['😞', '😕', '😐', '🙂', '😄'][Number(d.animo) - 1] || '😐';
+      return '<div class="item"><span style="font-size:22px">' + animo + '</span>' +
+        '<div class="grow"><div class="title">' + fmtDate(d.fecha) + '</div>' +
+        '<div class="meta">' + esc(String(d.texto || '').substring(0, 140)) + '</div></div>' +
+        '<button class="icon-btn" onclick="borrar(\'diario\',\'' + d.id + '\')">🗑</button></div>';
+    }
+  });
+};
+
+function formDiario() {
+  openModal('Entrada de hoy',
+    '<form onsubmit="return submitDiario(event)">' +
+    '<div class="field"><label>¿Cómo te sentiste?</label>' +
+      '<div class="mood-picker" id="mood">' +
+      ['😞', '😕', '😐', '🙂', '😄'].map(function (m, i) {
+        return '<button type="button" data-v="' + (i + 1) + '" onclick="pickMood(this)">' + m + '</button>';
+      }).join('') + '</div><input type="hidden" name="animo" id="animo-input" value="3"></div>' +
+    '<div class="field"><label>¿Qué pasó hoy?</label><textarea name="texto"></textarea></div>' +
+    '<div class="field"><label>Fecha</label><input type="date" name="fecha" value="' + state.boot.hoy + '"></div>' +
+    botonesForm() + '</form>');
+  pickMood(document.querySelector('#mood [data-v="3"]'));
+}
+
+function pickMood(btn) {
+  document.querySelectorAll('#mood button').forEach(function (b) { b.classList.remove('on'); });
+  btn.classList.add('on');
+  $('#animo-input').value = btn.dataset.v;
+}
+
+function submitDiario(e) {
+  e.preventDefault();
+  guardar('diario', formData(e.target), 'Entrada guardada');
+  return false;
+}
+
+/* ---------- Metas ---------- */
+RENDER.metas = function () {
+  listView('metas', {
+    titulo: 'Metas', sub: 'Objetivos por dominio de vida, con progreso',
+    vacio: 'Sin metas definidas. Toca + para crear la primera.',
+    nuevo: 'formMeta()',
+    sort: function (a, b) { return Number(b.progreso || 0) - Number(a.progreso || 0); },
+    item: function (m) {
+      var p = Math.max(0, Math.min(100, Number(m.progreso) || 0));
+      return '<div class="item"><div class="grow" style="cursor:pointer" onclick="formMeta(\'' + m.id + '\')">' +
+        '<div class="title">' + esc(m.titulo) + ' <span class="chip">' + esc(m.dominio || 'general') + '</span></div>' +
+        '<div class="progress"><div style="width:' + p + '%"></div></div>' +
+        '<div class="meta">' + p + '%' + (m.fecha_objetivo ? ' · objetivo ' + fmtDate(m.fecha_objetivo) : '') + '</div></div>' +
+        '<button class="icon-btn" onclick="borrar(\'metas\',\'' + m.id + '\')">🗑</button></div>';
+    }
+  });
+};
+
+function formMeta(id) {
+  var m = id ? (state.cache.metas || []).find(function (x) { return x.id === id; }) : {};
+  m = m || {};
+  openModal(id ? 'Editar meta' : 'Nueva meta',
+    '<form onsubmit="return submitMeta(event, \'' + (id || '') + '\')">' +
+    '<div class="field"><label>Título</label><input name="titulo" required value="' + esc(m.titulo) + '"></div>' +
+    '<div class="form-row">' +
+      '<div class="field"><label>Dominio</label><input name="dominio" value="' + esc(m.dominio) + '" placeholder="salud, finanzas, familia…"></div>' +
+      '<div class="field"><label>Progreso (%)</label><input type="number" name="progreso" min="0" max="100" value="' + esc(m.progreso || 0) + '"></div>' +
+    '</div>' +
+    '<div class="field"><label>Fecha objetivo</label><input type="date" name="fecha_objetivo" value="' + esc(m.fecha_objetivo) + '"></div>' +
+    botonesForm() + '</form>');
+}
+
+function submitMeta(e, id) {
+  e.preventDefault();
+  var obj = formData(e.target);
+  if (id) obj.id = id;
+  var prev = id ? (state.cache.metas || []).find(function (x) { return x.id === id; }) : null;
+  obj.estado = Number(obj.progreso) >= 100 ? 'lograda' : 'activa';
+  obj.creado = prev ? prev.creado : state.boot.hoy;
+  guardar('metas', obj);
+  return false;
+}
+
+/* ---------- Ajustes ---------- */
+RENDER.ajustes = function () {
+  var c = state.boot.config;
+  view(
+    '<div class="view-title">Ajustes</div>' +
+    '<div class="view-sub">Personaliza tu Life OS</div>' +
+    '<div class="card"><h3>Preferencias</h3>' +
+      '<form onsubmit="return submitAjustes(event)">' +
+      '<div class="field"><label>Tu nombre</label><input name="nombre" value="' + esc(c.nombre) + '" placeholder="¿Cómo quieres que te salude?"></div>' +
+      '<div class="field"><label>Símbolo de moneda</label><input name="moneda" value="' + esc(c.moneda || '$') + '"></div>' +
+      '<button class="btn block" type="submit">Guardar</button></form></div>' +
+    '<div class="card"><h3>Datos</h3>' +
+      '<p class="view-sub" style="margin-bottom:12px">Todos tus datos viven en una hoja de cálculo de tu Google Drive.</p>' +
+      '<button class="btn ghost block" onclick="abrirDb()">Abrir base de datos (Google Sheets)</button></div>' +
+    '<div class="card"><h3>Sesión</h3><p class="view-sub">' + esc(state.boot.usuario) + '</p></div>'
+  );
+};
+
+function submitAjustes(e) {
+  e.preventDefault();
+  var obj = formData(e.target);
+  loader(true);
+  Promise.all(Object.keys(obj).map(function (k) { return rpc('apiSetConfig', k, obj[k]); }))
+    .then(function (results) {
+      state.boot.config = results[results.length - 1];
+      loader(false);
+      toast('Preferencias guardadas');
+      route();
+    });
+  return false;
+}
+
+function abrirDb() {
+  loader(true);
+  rpc('apiDbUrl').then(function (url) {
+    loader(false);
+    window.open(url, '_blank');
+  });
+}
+
+/* ===================== Arranque ===================== */
+
+renderNav();
+rpc('apiBootstrap').then(function (boot) {
+  state.boot = boot;
+  $('#sidebar-user').textContent = boot.usuario;
+  $('#loader').classList.remove('overlay');
+  $('#loader').classList.add('hidden');
+  route();
+});
+</script>
