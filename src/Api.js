@@ -55,10 +55,19 @@ function apiDelete(module, id) {
 }
 
 /**
- * Captura rápida GTD: todo estímulo entra al Inbox sin fricción.
- * Devuelve la tarea creada.
+ * Captura rápida GTD: todo estímulo entra sin fricción.
+ * Sin ficha → tarea al Inbox; con ficha → registro tipo nota en su historial.
  */
-function apiQuickCapture(texto) {
+function apiQuickCapture(texto, fichaId) {
+  if (fichaId) {
+    return dbSave('registros', {
+      ficha_id: fichaId,
+      tipo: 'nota',
+      titulo: texto,
+      fecha: today_(),
+      creado: today_()
+    });
+  }
   return dbSave('tareas', {
     accion: texto,
     estado: 'inbox',
@@ -115,6 +124,28 @@ function apiToggleHabito(habitoId, fecha) {
   throw new Error('Hábito no encontrado');
 }
 
+/**
+ * Eventos de hoy del calendario principal de Google (integración Calendar).
+ * Best-effort: si el permiso no está disponible devuelve lista vacía.
+ */
+function apiEventosHoy() {
+  try {
+    var tz = Session.getScriptTimeZone();
+    return CalendarApp.getDefaultCalendar().getEventsForDay(new Date())
+      .slice(0, 8)
+      .map(function (e) {
+        return {
+          titulo: e.getTitle(),
+          todoElDia: e.isAllDayEvent(),
+          inicio: Utilities.formatDate(e.getStartTime(), tz, 'HH:mm'),
+          fin: Utilities.formatDate(e.getEndTime(), tz, 'HH:mm')
+        };
+      });
+  } catch (err) {
+    return [];
+  }
+}
+
 /** Datos agregados para la vista "Hoy". */
 function apiDashboard() {
   var hoy = today_();
@@ -152,7 +183,8 @@ function apiDashboard() {
     finanzasMes: { ingresos: ingresos, gastos: gastos, balance: ingresos - gastos },
     ultimoAnimo: diario.length ? { fecha: diario[0].fecha, animo: Number(diario[0].animo) } : null,
     metasActivas: dbList('metas').filter(function (m) { return m.estado !== 'lograda'; }).length,
-    proximos: apiProximos(14).slice(0, 5)
+    proximos: apiProximos(14).slice(0, 5),
+    eventos: apiEventosHoy()
   };
 }
 

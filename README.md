@@ -18,6 +18,11 @@ y sus vencimientos recurrentes (cumpleaños, contribuciones, mantención por
 meses o por kilometraje). Todo relacionado: al acercarse un cumpleaños, la app
 te recuerda qué regalaste el año pasado.
 
+Y es proactivo: correo matinal con tu día (opcional), avisos cuando algo entra
+en su ventana de vencimiento, informe semanal, y cada vencimiento cercano crea
+solo su tarea en el Kanban. Los eventos de tu Google Calendar aparecen en
+"Hoy", y en Ajustes puedes descargar un respaldo .xlsx completo con un clic.
+
 ## Módulos
 
 📇 **Fichas** (banco de datos con búsqueda en vivo) · 📅 **Próximo** (agenda de
@@ -35,7 +40,7 @@ src/
   Main.js           doGet() e include() — punto de entrada de la web app
   Db.js             Capa de datos: SCHEMA de módulos + CRUD sobre Google Sheets
   Api.js            API para el cliente (dashboard, GTD, hábitos, revisión)
-  Triggers.js       Cascada de revisión: rollups nocturnos Diario→Semanal→Mensual
+  Triggers.js       Rollups nocturnos, auto-tareas, avisos, correo matinal e informe semanal
   index.html        Shell de la SPA (carga Tailwind por CDN)
   styles.html       Complementos CSS (heatmap, checks, kanban, spinner)
   app.html          Lógica de cliente: router, vistas y formularios

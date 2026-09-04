@@ -94,20 +94,26 @@ los 9 módulos, cascada de rollups instalable desde Ajustes.
   kilometraje del vehículo) y avisos diarios por correo opcionales.
 - Adjuntos subidos a Drive desde la app; Vault fusionado en los registros.
 
-### Fase 2 — Asistente proactivo
-- Correo matinal (agenda del día: tareas urgentes + hábitos pendientes).
-- Alerta vespertina de hábitos sin marcar.
-- Informe semanal por correo generado desde `DB_Reviews`.
+### Fase 2 — Asistente proactivo ✅
+- Correo matinal (07:00, activable en Ajustes): agenda del calendario, tareas
+  urgentes, hábitos del día, vencimientos cercanos e Inbox pendiente.
+- Informe semanal por correo generado desde el rollup del domingo.
+- Tareas automáticas: cada vencimiento que entra en su ventana de aviso crea
+  su tarea en el Kanban (Next, prioridad alta), sin duplicar ocurrencias.
+- Captura rápida con destino: al Inbox (tarea) o directo a una ficha (nota).
 
-### Fase 3 — Integraciones Google
-- Google Calendar: eventos del día en "Hoy" y time-blocking desde tareas.
-- Gmail: captura de tareas desde correos destacados.
+### Fase 3 — Integraciones Google ✅ (parcial)
+- Google Calendar: eventos del día se muestran en "Hoy" y en el correo
+  matinal (lectura best-effort del calendario principal).
+- Pendiente opcional: captura de tareas desde correos destacados de Gmail y
+  time-blocking desde tareas.
 
-### Fase 4 — Escala y pulido
-- Gráficos de tendencias (peso, gastos, ánimo).
-- Temas (oscuro/acentos), exportación/respaldo.
-- Migración opcional del backend a Firebase (la lógica de módulos permanece
-  intacta gracias a la capa `Db.js`).
+### Fase 4 — Escala y pulido ✅ (parcial)
+- Gráficos de tendencias: peso (Salud), ánimo (Diario) y balance por mes
+  (Finanzas).
+- Respaldo con un clic: exportación .xlsx de toda la base desde Ajustes.
+- Pendiente opcional: tema oscuro y migración del backend a Firebase (la
+  lógica de módulos permanece intacta gracias a la capa `Db.js`).
 
 ## Seguridad y gobernanza
 

@@ -233,16 +233,31 @@ function saludo() {
 
 RENDER.hoy = function () {
   loader(true);
-  rpc('apiDashboard').then(function (d) {
+  Promise.all([rpc('apiDashboard'), cachedList('fichas')]).then(function (res) {
     loader(false);
+    var d = res[0];
+    var fichas = res[1];
     var f = d.finanzasMes;
     var hechos = d.habitos.filter(function (h) { return h.hecho; }).length;
     view(
       viewHeader(saludo(), fmtDate(d.fecha)) +
 
       '<form class="flex gap-2 mb-4" onsubmit="return quickCapture(event)">' +
-        '<input name="captura" class="' + INPUT + '" placeholder="📥 Captura rápida al Inbox…" autocomplete="off">' +
+        '<input name="captura" class="' + INPUT + '" placeholder="Captura rápida: idea, dato, pendiente…" autocomplete="off">' +
+        '<select name="destino" class="' + INPUT + ' !w-auto max-w-[150px]">' +
+          '<option value="">📥 Inbox</option>' +
+          fichas.map(function (fi) {
+            return '<option value="' + fi.id + '">' + esc((fi.icono ? fi.icono + ' ' : '📇 ') + fi.nombre) + '</option>';
+          }).join('') + '</select>' +
         '<button class="' + BTN + '">＋</button></form>' +
+
+      (d.eventos && d.eventos.length ?
+        '<div class="' + CARD + '"><h3 class="' + H3 + '">📆 Agenda de hoy (Google Calendar)</h3>' +
+        d.eventos.map(function (ev) {
+          return '<div class="flex items-center gap-3 py-2 border-b border-slate-100 last:border-0">' +
+            '<span class="' + CHIP + '">' + (ev.todoElDia ? 'Todo el día' : esc(ev.inicio) + '–' + esc(ev.fin)) + '</span>' +
+            '<div class="font-semibold text-sm">' + esc(ev.titulo) + '</div></div>';
+        }).join('') + '</div>' : '') +
 
       '<div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-4">' +
         statCard('Inbox', d.inbox, 'por procesar', d.inbox > 0 ? 'text-primary-600' : '') +
@@ -301,15 +316,35 @@ function statCard(titulo, valor, sub, colorCls) {
 function quickCapture(e) {
   e.preventDefault();
   var input = e.target.captura;
+  var fichaId = e.target.destino.value;
   var texto = input.value.trim();
   if (!texto) return false;
   input.value = '';
-  rpc('apiQuickCapture', texto).then(function () {
-    toast('Capturado en tu Inbox 📥');
+  rpc('apiQuickCapture', texto, fichaId).then(function () {
+    toast(fichaId ? 'Nota guardada en la ficha 📝' : 'Capturado en tu Inbox 📥');
     delete state.cache.tareas;
+    delete state.cache.registros;
     route();
   });
   return false;
+}
+
+/** Línea de tendencia SVG minimalista para series de valores. */
+function sparkline(valores, color) {
+  if (!valores || valores.length < 2) return '';
+  var min = Math.min.apply(null, valores);
+  var max = Math.max.apply(null, valores);
+  var rango = (max - min) || 1;
+  var w = 100;
+  var h = 28;
+  var puntos = valores.map(function (v, i) {
+    var x = i * w / (valores.length - 1);
+    var y = h - 3 - (v - min) * (h - 6) / rango;
+    return x.toFixed(1) + ',' + y.toFixed(1);
+  }).join(' ');
+  return '<svg viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" class="w-full h-10">' +
+    '<polyline points="' + puntos + '" fill="none" stroke="' + color + '" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>';
 }
 
 function toggleHabito(id, btn) {
@@ -1127,12 +1162,33 @@ RENDER.finanzas = function () {
       if (!f.fecha || String(f.fecha).substring(0, 7) !== mes) return;
       if (f.tipo === 'ingreso') ing += Number(f.monto) || 0; else gas += Number(f.monto) || 0;
     });
+    var porMes = {};
+    rows.forEach(function (m) {
+      if (!m.fecha) return;
+      var clave = String(m.fecha).substring(0, 7);
+      porMes[clave] = (porMes[clave] || 0) + (m.tipo === 'ingreso' ? 1 : -1) * (Number(m.monto) || 0);
+    });
+    var meses = Object.keys(porMes).sort().slice(-6);
     view(
       viewHeader('Finanzas', 'Ingresos y gastos del día a día') +
       '<div class="grid grid-cols-2 gap-3.5 mb-4">' +
         statCard('Balance del mes', fmtMoney(ing - gas), '', ing - gas >= 0 ? 'text-emerald-600' : 'text-red-600') +
         statCard('Ingresos / Gastos', fmtMoney(ing), '−' + fmtMoney(gas) + ' en gastos', 'text-emerald-600') +
       '</div>' +
+      (meses.length >= 2 ?
+        '<div class="' + CARD + '"><h3 class="' + H3 + '">Balance por mes</h3>' +
+        '<div class="flex items-end gap-2 h-24">' +
+        (function () {
+          var maxAbs = Math.max.apply(null, meses.map(function (m) { return Math.abs(porMes[m]) || 1; }));
+          return meses.map(function (m) {
+            var v = porMes[m];
+            var alto = Math.max(6, Math.round(Math.abs(v) * 80 / maxAbs));
+            return '<div class="flex-1 flex flex-col items-center gap-1">' +
+              '<div class="w-full rounded-t-md ' + (v >= 0 ? 'bg-emerald-400' : 'bg-red-400') + '" style="height:' + alto + 'px" title="' + fmtMoney(v) + '"></div>' +
+              '<div class="text-[10px] text-slate-400">' + m.substring(5) + '/' + m.substring(2, 4) + '</div></div>';
+          }).join('');
+        })() +
+        '</div></div>' : '') +
       '<div class="' + CARD + '">' +
       (rows.length ? rows.slice().sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).map(function (f) {
         var esIngreso = f.tipo === 'ingreso';
@@ -1176,8 +1232,18 @@ RENDER.salud = function () {
   loader(true);
   cachedList('salud').then(function (rows) {
     loader(false);
+    var pesos = rows.filter(function (s) { return s.tipo === 'peso' && Number(s.valor); })
+      .sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; })
+      .slice(-30);
     view(
       viewHeader('Salud', 'Peso, agua, sueño, ejercicio y otros registros') +
+      (pesos.length >= 2 ?
+        '<div class="' + CARD + '"><h3 class="' + H3 + '">Tendencia de peso</h3>' +
+        sparkline(pesos.map(function (s) { return Number(s.valor); }), '#4f46e5') +
+        '<div class="flex justify-between text-xs text-slate-400 mt-1">' +
+          '<span>' + fmtDate(pesos[0].fecha) + ' · ' + pesos[0].valor + ' kg</span>' +
+          '<span class="font-semibold text-slate-600">' + fmtDate(pesos[pesos.length - 1].fecha) + ' · ' + pesos[pesos.length - 1].valor + ' kg</span>' +
+        '</div></div>' : '') +
       '<div class="' + CARD + '">' +
       (rows.length ? rows.slice().sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).map(function (s) {
         return '<div class="flex items-center gap-3 py-2.5 border-b border-slate-100 last:border-0">' +
@@ -1212,8 +1278,17 @@ RENDER.diario = function () {
   loader(true);
   cachedList('diario').then(function (rows) {
     loader(false);
+    var animos = rows.filter(function (d) { return Number(d.animo); })
+      .sort(function (a, b) { return a.fecha < b.fecha ? -1 : 1; })
+      .slice(-30);
     view(
       viewHeader('Diario', 'Una entrada por día: cómo te sentiste y qué pasó') +
+      (animos.length >= 2 ?
+        '<div class="' + CARD + '"><h3 class="' + H3 + '">Ánimo (últimas ' + animos.length + ' entradas)</h3>' +
+        sparkline(animos.map(function (d) { return Number(d.animo); }), '#10b981') +
+        '<div class="flex justify-between text-xs text-slate-400 mt-1">' +
+          '<span>' + fmtDate(animos[0].fecha) + '</span><span>' + fmtDate(animos[animos.length - 1].fecha) + '</span>' +
+        '</div></div>' : '') +
       '<div class="' + CARD + '">' +
       (rows.length ? rows.slice().sort(function (a, b) { return a.fecha < b.fecha ? 1 : -1; }).map(function (d) {
         return '<div class="flex items-start gap-3 py-3 border-b border-slate-100 last:border-0">' +
@@ -1263,9 +1338,17 @@ RENDER.ajustes = function () {
       field('Pilares PPV (separados por coma)', '<input name="pilares" class="' + INPUT + '" value="' + esc(state.boot.pilares.join(', ')) + '">') +
       field('Avisos por correo de vencimientos', '<select name="avisos_correo" class="' + INPUT + '">' +
         '<option value="false" ' + (c.avisos_correo !== 'true' ? 'selected' : '') + '>No, solo dentro de la app</option>' +
-        '<option value="true" ' + (c.avisos_correo === 'true' ? 'selected' : '') + '>Sí, correo diario si algo vence pronto</option>' +
+        '<option value="true" ' + (c.avisos_correo === 'true' ? 'selected' : '') + '>Sí, correo si algo vence pronto + informe semanal</option>' +
         '</select><p class="text-xs text-slate-400 mt-1">Requiere tener activo el rollup nocturno (más abajo).</p>') +
+      field('Tareas automáticas desde vencimientos', '<select name="auto_tareas" class="' + INPUT + '">' +
+        '<option value="true" ' + (c.auto_tareas !== 'false' ? 'selected' : '') + '>Sí, crear tarea en el Kanban al acercarse</option>' +
+        '<option value="false" ' + (c.auto_tareas === 'false' ? 'selected' : '') + '>No</option>' +
+        '</select>') +
       '<button class="' + BTN + ' w-full" type="submit">Guardar</button></form></div>' +
+
+    '<div class="' + CARD + '"><h3 class="' + H3 + '">Correo matinal</h3>' +
+      '<p class="text-sm text-slate-500 mb-3">Cada día a las 07:00: agenda del calendario, tareas urgentes, hábitos y lo que se acerca.</p>' +
+      '<div id="matinal-zone"><div class="text-sm text-slate-400">Consultando estado…</div></div></div>' +
 
     '<div class="' + CARD + '"><h3 class="' + H3 + '">Cascada de revisión</h3>' +
       '<p class="text-sm text-slate-500 mb-3">Un trigger nocturno (23:00) consolida tu rendimiento: Diario → Semanal → Mensual.</p>' +
@@ -1273,13 +1356,43 @@ RENDER.ajustes = function () {
 
     '<div class="' + CARD + '"><h3 class="' + H3 + '">Datos</h3>' +
       '<p class="text-sm text-slate-500 mb-3">Todos tus datos viven en una hoja de cálculo de tu Google Drive.</p>' +
-      '<button class="' + BTN_GHOST + ' w-full" onclick="abrirDb()">Abrir base de datos (Google Sheets)</button></div>' +
+      '<div class="flex flex-col gap-2">' +
+      '<button class="' + BTN_GHOST + ' w-full" onclick="abrirDb()">Abrir base de datos (Google Sheets)</button>' +
+      '<button class="' + BTN_GHOST + ' w-full" onclick="descargarRespaldo()">Descargar respaldo (.xlsx)</button>' +
+      '</div></div>' +
 
     '<div class="' + CARD + '"><h3 class="' + H3 + '">Sesión</h3>' +
       '<p class="text-sm text-slate-400">' + esc(state.boot.usuario) + '</p></div>'
   );
   rpc('apiRollupEstado').then(pintarRollup);
+  rpc('apiMatinalEstado').then(pintarMatinal);
 };
+
+function pintarMatinal(r) {
+  var zone = $('#matinal-zone');
+  if (!zone) return;
+  zone.innerHTML = r.instalado
+    ? '<p class="text-sm text-emerald-600 font-semibold mb-2">● Correo matinal activo (07:00)</p>' +
+      '<button class="' + BTN_GHOST + ' w-full" onclick="toggleMatinal(false)">Desactivar</button>'
+    : '<button class="' + BTN + ' w-full" onclick="toggleMatinal(true)">Activar correo matinal</button>';
+}
+
+function toggleMatinal(on) {
+  loader(true);
+  rpc(on ? 'apiInstalarMatinal' : 'apiDesinstalarMatinal').then(function (r) {
+    loader(false);
+    toast(on ? 'Correo matinal activado ☀️' : 'Correo matinal desactivado');
+    pintarMatinal(r);
+  });
+}
+
+function descargarRespaldo() {
+  loader(true);
+  rpc('apiDbUrl').then(function (url) {
+    loader(false);
+    window.open(url.replace(/\/edit.*$/, '') + '/export?format=xlsx', '_blank');
+  });
+}
 
 function pintarRollup(r) {
   var zone = $('#rollup-zone');
